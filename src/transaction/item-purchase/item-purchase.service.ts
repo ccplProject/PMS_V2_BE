@@ -1,0 +1,1517 @@
+import { uniqueFileId } from '../../common/unique-file-id';
+import { Inject, Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { TRNPMSPROPOSALPSANCTIONBUDGET } from 'src/entity/TRNPMSPROPOSALPSANCTIONBUDGET.entity';
+import { InjectRepository } from '@nestjs/typeorm';
+import { MoreThan, Repository } from 'typeorm';
+import * as fs from 'fs';
+import { PaginationOptionsInterface } from 'src/pagination/pagination.option.interface';
+import { Pagination } from './item-pagination/pagination';
+import { REQUESTITEMPURCHASEPERMISSION } from '../../entity/REQUESTITEMPURCHASEPERMISSION.entity';
+import { REQUESTITEMPURCHASEPERMISSIONATTACH } from '../../entity/REQUESTITEMPURCHASEPERMISSIONATTACH.entity';
+import { TRNITEMPURCHASEPERMISSIONCHANNEL } from '../../entity/TRNITEMPURCHASEPERMISSIONCHANNEL.entity';
+import { MSTDOCUMENT_FLOW_MASTER } from '../../entity/MSTDOCUMENT_FLOW_MASTER.entity';
+import { ASACTUALITEMPURCHASE } from '../../entity/ASACTUALITEMPURCHASE.entity'
+import { ASACTUALITEMPURCHASEATTACH } from '../../entity/ASACTUALITEMPURCHASEATTACH.entity'
+import { CHECKCHANNELPRIORITY } from 'src/entity/CHECKCHANNELPRIORITY.entity';
+import { TRNPMSPROPOSAL } from 'src/entity/TRNPMSPROPOSAL.entity';
+import { MailService } from 'src/mail/mail.service';
+import { MSTEMPROLEDEFINE } from 'src/entity/MSTEMPROLEDEFINE.entity';
+import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
+import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
+import { assertProjectYearNotPassed } from 'src/utility/project-lock.util';
+var path = require('path');
+const ejs = require('ejs');
+@Injectable()
+export class ItemPurchaseService {
+    constructor(
+        @Inject(MailService) private readonly _MailService: MailService,
+        @InjectRepository(REQUESTITEMPURCHASEPERMISSION) private readonly REQUESTITEMPURCHASEPERMISSIONRepository: Repository<REQUESTITEMPURCHASEPERMISSION>,
+        @InjectRepository(REQUESTITEMPURCHASEPERMISSIONATTACH) private readonly REQUESTITEMPURCHASEPERMISSIONATTACHRepository: Repository<REQUESTITEMPURCHASEPERMISSIONATTACH>,
+        @InjectRepository(ASACTUALITEMPURCHASE) private readonly ASACTUALITEMPURCHASERepository: Repository<ASACTUALITEMPURCHASE>,
+        @InjectRepository(ASACTUALITEMPURCHASEATTACH) private readonly ASACTUALITEMPURCHASEATTACHRepository: Repository<ASACTUALITEMPURCHASEATTACH>,
+        @InjectRepository(MSTDOCUMENT_FLOW_MASTER) private readonly docflowRepository: Repository<MSTDOCUMENT_FLOW_MASTER>,
+        @InjectRepository(CHECKCHANNELPRIORITY) private readonly checkChannelRepository: Repository<CHECKCHANNELPRIORITY>,
+        @InjectRepository(TRNPMSPROPOSAL) private readonly proposalRepository: Repository<TRNPMSPROPOSAL>,
+        @InjectRepository(TRNITEMPURCHASEPERMISSIONCHANNEL) private readonly TRNITEMPURCHASEPERMISSIONCHANNELRepository: Repository<TRNITEMPURCHASEPERMISSIONCHANNEL>,
+        @InjectRepository(MSTEMPROLEDEFINE) private readonly MSTEMPROLEDEFINERepository: Repository<MSTEMPROLEDEFINE>,
+        @InjectRepository(MSTFUNDINGAGENCY) private readonly MSTFUNDINGAGENCYRepository: Repository<MSTFUNDINGAGENCY>,
+        @InjectRepository(MSTCOMMDEPARTMENT) private readonly MSTCOMMDEPARTMENTRepository: Repository<MSTCOMMDEPARTMENT>,
+    ) { }
+
+    //status code 0 datatable api
+    async statusCodeZeroData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['HOD_APPROVAL'] = 0
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        let newdata = []
+        let count = 0
+        if (data.length != 0) {
+            for (let i = 0; i <= data.length - 1; i++) {
+                if (options.filterData == data[i]['itemTran']['department']['CODE']) {
+                    newdata.push(data[i])
+                    count++
+                }
+            }
+            data = newdata
+            recordsTotal = count
+        }
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    async statusCodetwoData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['HOD_APPROVAL'] = 1
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 2
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        let newdata = []
+        let count = 0
+        if (data.length != 0) {
+            for (let i = 0; i <= data.length - 1; i++) {
+                if (options.filterData == data[i]['itemTran']['department']['CODE']) {
+                    newdata.push(data[i])
+                    count++
+                }
+            }
+            data = newdata
+            recordsTotal = count
+        }
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    async hodasdata(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemPermission'],
+            take: options.limit,
+            skip: options.page,
+            order: { CODE: 'DESC' }
+        });
+        let newdata = []
+        let count = 0
+        if (data.length != 0) {
+            for (let i = 0; i <= data.length - 1; i++) {
+                if (data[i]['ItemPermission'].length != 0) {
+                    if (options.filterData == data[i]['itemTran']['department']['CODE']) {
+                        if (data[i]['ItemPermission'].find((obj) => obj.HOD_APPROVAL != 1)) {
+                            newdata.push(data[i])
+                            count++
+                        }
+
+
+                    }
+                }
+            }
+
+            data = newdata
+            recordsTotal = count
+        }
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    async hodasdata1(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 0
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+
+
+    //status code 0 datatable api
+    async statusCodeZeroTable(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['HOD_APPROVAL'] = 1
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 0
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        let newdata = []
+        let count = 0
+        for (let i = 0; i <= data.length - 1; i++) {
+            if (options.filterData == data[i]['itemTran']['DEPARTMENT_ALLOCATED_TABLE']) {
+                newdata.push(data[i])
+                count++
+            }
+        }
+        data = newdata
+        recordsTotal = count
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+
+    async statusCodeZeroSuperident(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 1
+        object['STATUS_CODE'] = 0
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemID'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    //status code 1 datatable api
+    async statusCodeOneData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 1
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    async statusCodeOneDataAS(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 1
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemPermission'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+
+        let newdata = []
+        let count = 0
+        if (data.length != 0) {
+            for (let i = 0; i <= data.length - 1; i++) {
+                if (data[i]['ItemPermission'].length != 0) {
+                    if (data[i]['ItemPermission'].find((obj) => obj.HOD_APPROVAL == 1 && obj.IS_APPROVED_FINANCE != 1)) {
+                        newdata.push(data[i])
+                        count++
+                    }
+                }
+            }
+
+        }
+        data = newdata
+        recordsTotal = count
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+    //status code 1 datatable api
+    async statusCodeOneDatachannel(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 1
+        object['STATUS_CODE'] = 1
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemID'],
+            // take: options.limit,
+            // skip: options.   page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+
+        // let count = 0
+        // let newData = []
+        // if (data.length != 0) {
+        //     for (let i = 0; i <= data.length - 1; i++) {
+        //         if (data[i].STATUS_CODE == 0 || data[i].STATUS_CODE == 2) {
+
+        //             if (options.filterData == 9) {
+        //                 if (data[i].ItemID.length == 0) {
+        //                     newData.push(data[i])
+        //                     count++
+        //                 } else {
+        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     }
+        //                 }
+        //             } else {
+        //                 if (data[i].ItemID.length != 0) {
+        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData - 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 1) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     } else if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     }
+        //                 }
+        //             }
+        //         }
+        //     }
+        // }
+
+        // data = newData
+        // recordsTotal = count
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+
+
+    async statusCodeZeroDataChannel(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 1
+        let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemID'],
+            // take: options.limit,
+            // skip: options.   page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+
+        // let count = 0
+        // let newData = []
+        // if (data.length != 0) {
+        //     for (let i = 0; i <= data.length - 1; i++) {
+        //         if (data[i].STATUS_CODE == 0 || data[i].STATUS_CODE == 2) {
+
+        //             if (options.filterData == 9) {
+        //                 if (data[i].ItemID.length == 0) {
+        //                     newData.push(data[i])
+        //                     count++
+        //                 } else {
+        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     }
+        //                 }
+        //             } else {
+        //                 if (data[i].ItemID.length != 0) {
+        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData - 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 1) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     } else if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
+        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
+        //                             newData.push(data[i])
+        //                             count++
+        //                         }
+        //                     }
+        //                 }
+        //             }
+        //         }
+        //     }
+        // }
+
+        // data = newData
+        // recordsTotal = count
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+
+    //status code 2 datatable api
+    async statusCodeTwoData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 2
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+
+    //status code 1 with emp code datatable api
+    async statusCodeOneDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 1
+        object['EMP_CODE'] = options.filterData
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+
+    }
+
+    //status code 0 with emp code datatable api
+    async statusCodeZeroDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 0
+        object['EMP_CODE'] = options.filterData
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    //insert into item permission and attachment
+    // NEW balance safety net. NOTE: the screen itself only blocks when its "usable balance" is exactly 0 (and adds up all
+    // heads against one sub-head), so this is a stricter, per sub-head check and therefore defaults to LOG ONLY:
+    //   sanctioned = ITEM_SANC_COST of that sub-head for the current financial year (Apr-Mar)
+    //   spent      = earlier non-rejected requests of the project for that sub-head (actual cost if already entered)
+    // BALANCE_CHECK=off | warn (default) | enforce (HTTP 400)
+    private async checkItemBalance(data: any) {
+        const mode = process.env.BALANCE_CHECK || 'enforce';
+        if (mode === 'off' || !data || !data.TRAN_NO || !Array.isArray(data.TravelData)) return;
+        try {
+            const now = new Date();
+            const y = now.getFullYear();
+            const fy0 = now.getMonth() > 2 ? y : y - 1;
+            const fy = fy0 + '-' + (fy0 + 1);
+            const m = this.proposalRepository.manager;
+            const asking = new Map<number, number>();
+            data.TravelData.forEach(t => asking.set(Number(t.ITEM_SUB_HEAD_CODE), (asking.get(Number(t.ITEM_SUB_HEAD_CODE)) || 0) + Number(t.ITEM_COST || 0)));
+            const requests = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: data.TRAN_NO } });
+            const actuals = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: data.TRAN_NO } });
+            for (const [sub, ask] of asking) {
+                const rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: data.TRAN_NO, ITEM_SUB_HEAD_CODE: sub, YEAR: fy } });
+                if (!rows.length) continue;
+                const sanctioned = Number(rows[rows.length - 1].ITEM_SANC_COST || 0);
+                let spent = 0;
+                requests.filter(r => Number(r.ITEM_SUB_HEAD_CODE) === sub && r.STATUS_CODE !== 2).forEach(r => {
+                    const act = actuals.filter(a => Number(a.ITEM_PURCHASE_PERMISSION_ID) === Number(r.CODE));
+                    spent += act.length ? act.reduce((a, x) => a + Number(x.ITEM_COST || 0), 0) : Number(r.ITEM_COST || 0);
+                });
+                if (spent + ask > sanctioned) {
+                    new Logger('BalanceCheck').warn('TRAN_NO ' + data.TRAN_NO + ' sub-head ' + sub + ': request ' + ask + ' + spent ' + spent + ' > sanctioned ' + sanctioned);
+                    if (mode === 'enforce') {
+                        throw new BadRequestException('Your have reached your maximum balance limit, your available balance is Rs. ' + Math.max(sanctioned - spent, 0) + '.00');
+                    }
+                }
+            }
+        } catch (e) {
+            if (e instanceof BadRequestException) throw e;
+            new Logger('BalanceCheck').error('item balance check failed (ignored): ' + e);
+        }
+    }
+
+    async insert(data) {
+        await this.checkItemBalance(data);
+        if (data && data.TRAN_NO) {
+            const proposal = await this.proposalRepository.findOne({ where: { TRAN_NO: data.TRAN_NO } });
+            assertProjectYearNotPassed(proposal);
+        }
+
+        // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
+        await Promise.all((data.TravelData).map(async (element) => {
+            let item = new REQUESTITEMPURCHASEPERMISSION()
+            item['TRAN_NO'] = data.TRAN_NO
+            item['ITEM_TYPE'] = element.ITEM_TYPE
+            item['ITEM_HEAD_CODE'] = element.ITEM_HEAD_CODE
+            item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
+            item['ITEM_SUB_HEAD_CODE'] = element.ITEM_SUB_HEAD_CODE
+            item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
+            item['ITEM_QTY'] = element.ITEM_QTY
+            item['ITEM_COST'] = element.ITEM_COST
+            item['COMMENT'] = element.COMMENT
+            item['ITEM_SELECT_MODE_PURCHASE'] = element.ITEM_SELECT_MODE_PURCHASE
+            item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
+            item['STATUS_CODE'] = 0
+            item['CHANNEL_APPROVAL_ALLOCATION'] = 0
+            item['HOD_APPROVAL'] = 0
+            item['TECHNICALC_USER_CODE'] = 0
+            item['USER_NAME'] = data.USER_NAME
+            item['EMP_CODE'] = data.EMP_CODE
+            let itemPermission = await this.REQUESTITEMPURCHASEPERMISSIONRepository.insert(item)
+            // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
+            await Promise.all((element.Document).map(async (element) => {
+                for (const [key, value] of Object.entries(element)) {
+                    let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+                    let response: any = {};
+                    if (!matches || matches.length !== 3) {
+                        return null;
+                    }
+
+                    if (!fs.existsSync('upload')) {
+                        fs.mkdirSync('upload', { recursive: true });
+                    }
+                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
+                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                    }
+
+                    response.type = matches[1];
+
+                    response.data = Buffer.from(matches[2], 'base64');
+                    // const ext = mime.extension(response.type);
+
+                    // base64 encoded data doesn't contain commas
+                    let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
+
+                    const buffer = Buffer.from(matches[2]);
+                    const file_size = (buffer.length / 1e+6).toString();
+                    const file_name = uniqueFileId();
+                    const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
+                    fs.writeFile(file_path, response.data, 'base64', function (err) {
+                        if (err) throw err
+                    })
+
+                    let document = new REQUESTITEMPURCHASEPERMISSIONATTACH()
+                    document['REQ_ITEM_CODE'] = itemPermission['identifiers'][0]['CODE']
+                    document['DOC_CODE'] = Number(key)
+                    document['ATTACH_PATH'] = file_path
+                    document['STATUS_CODE'] = 0
+                    document['USER_NAME'] = data.USER_NAME
+
+                    const doc = await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.insert(document)
+                }
+            }));
+        }));
+
+        var object = {}
+        object['EmpRoleID'] = 7
+
+        let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+            .leftJoinAndSelect('user.empRole', 'empRole')
+            .leftJoinAndSelect('user.employeeid', 'employeeid')
+            .where(object)
+            .andWhere("employeeid.DPT_CODE = :code", { code: data.DEPT_CODE })
+            .getOne()
+
+        let funding = await this.MSTFUNDINGAGENCYRepository.findOne({ where: { CODE: data.AGENCY_CODE } })
+        let department = await this.MSTCOMMDEPARTMENTRepository.findOne({ where: { CODE: data.DEPT_CODE } })
+        const data1 = {
+            object: {
+                "projectName": data.PROJECT_NAME,
+                "fundingAgencyName": funding.NAME,
+                "piname": data.SHORT_NAME,
+                "deptName": department.NAME,
+            },
+        };
+
+        // const filePathName = path.resolve(__dirname, './template/piemail.ejs');
+        // const htmlString = fs.readFileSync(filePathName).toString();
+
+        // const ejsData = await ejs.render(htmlString, data1, function (res, req) {
+        //     res.render('', data)
+        // });
+
+
+        // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+    }
+
+    async update(data) {
+        // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
+        await Promise.all((data.TravelData).map(async (element) => {
+            let item = new REQUESTITEMPURCHASEPERMISSION()
+            item['TRAN_NO'] = data.TRAN_NO
+            item['CODE'] = element.CODE
+            item['ITEM_TYPE'] = element.ITEM_TYPE
+            item['ITEM_HEAD_CODE'] = element.ITEM_HEAD_CODE
+            item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
+            item['ITEM_SUB_HEAD_CODE'] = element.ITEM_SUB_HEAD_CODE
+            item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
+            item['ITEM_QTY'] = element.ITEM_QTY
+            item['COMMENT'] = element.COMMENT
+            item['ITEM_COST'] = element.ITEM_COST
+            item['ITEM_SELECT_MODE_PURCHASE'] = element.ITEM_SELECT_MODE_PURCHASE
+            item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
+            item['STATUS_CODE'] = 0
+            item['CHANNEL_APPROVAL_ALLOCATION'] = 0
+            item['HOD_APPROVAL'] = 0
+            item['TECHNICALC_USER_CODE'] = 0
+
+
+            let itemPermission = await this.REQUESTITEMPURCHASEPERMISSIONRepository.save(item)
+            // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
+            await Promise.all((element.Document).map(async (element) => {
+                for (const [key, value] of Object.entries(element)) {
+                    let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+                    let response: any = {};
+                    if (!matches || matches.length !== 3) {
+                        return null;
+                    }
+
+                    if (!fs.existsSync('upload')) {
+                        fs.mkdirSync('upload', { recursive: true });
+                    }
+                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
+                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                    }
+
+                    response.type = matches[1];
+
+                    response.data = Buffer.from(matches[2], 'base64');
+                    // const ext = mime.extension(response.type);
+
+                    // base64 encoded data doesn't contain commas
+                    let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
+
+                    const buffer = Buffer.from(matches[2]);
+                    const file_size = (buffer.length / 1e+6).toString();
+                    const file_name = uniqueFileId();
+                    const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
+                    fs.writeFile(file_path, response.data, 'base64', function (err) {
+                        if (err) throw err
+                    })
+
+                    let document = new REQUESTITEMPURCHASEPERMISSIONATTACH()
+                    document['REQ_ITEM_CODE'] = itemPermission['identifiers'][0]['CODE']
+                    document['DOC_CODE'] = Number(key)
+                    document['ATTACH_PATH'] = file_path
+                    document['STATUS_CODE'] = 0
+                    document['USER_NAME'] = data.USER_NAME
+
+                    const doc = await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.save(document)
+                }
+            }));
+        }));
+    }
+
+    //update technical item
+    async updateItemTech(data) {
+        console.log("data - >>", data)
+        // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
+        await Promise.all((data.Document).map(async (element) => {
+            for (const [key, value] of Object.entries(element)) {
+                let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+                let response: any = {};
+                if (!matches || matches.length !== 3) {
+                    return null;
+                }
+                if (!fs.existsSync('upload')) {
+                    fs.mkdirSync('upload', { recursive: true });
+                }
+                if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
+                    fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                }
+                response.type = matches[1];
+                response.data = Buffer.from(matches[2], 'base64');
+                // base64 encoded data doesn't contain commas
+                let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
+
+                const buffer = Buffer.from(matches[2]);
+                const file_size = (buffer.length / 1e+6).toString();
+                const file_name = uniqueFileId();
+                const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
+                fs.writeFile(file_path, response.data, 'base64', function (err) {
+                    if (err) throw err
+                })
+
+                let item = new REQUESTITEMPURCHASEPERMISSION()
+                item['IS_APPROVED_TECHNICALC'] = data.IS_APPROVED_TECHNICALC
+                item['STATUS_DATE'] = data.STATUS_DATE
+                item['TECHNICALC_USER_CODE'] = data.TECHNICALC_USER_CODE
+                item['TECHNICALC_USER_COMMENT'] = data.TECHNICALC_USER_COMMENT
+                item['TECHNICALC_ATTACH_PATH'] = file_path
+                let updateData = await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ TRAN_NO: data.TRAN_NO }, item)
+            }
+
+        }));
+    }
+    //update Hod item
+    async updateItemHod(data) {
+
+        let date = new Date()
+        var object = {}
+        object['EmpRoleID'] = 6
+
+        let userdata1 = await this.proposalRepository.findOne({
+            relations: ['emp', 'department', 'funAjency'],
+            where: {
+                TRAN_NO: data.TRAN_NO
+            }
+        })
+
+        let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+            .leftJoinAndSelect('user.empRole', 'empRole')
+            .leftJoinAndSelect('user.employeeid', 'employeeid')
+            .leftJoinAndSelect('employeeid.table', 'table')
+            .where(object)
+            .andWhere("table.CODE = :code", { code: data.AGENCY_CODE })
+            .getOne()
+
+        let item = new REQUESTITEMPURCHASEPERMISSION()
+        item['HOD_COMMENT'] = data.HOD_COMMENT
+        item['HOD_APPROVAL'] = data.HOD_APPROVAL
+        item['HOD_APPROVAL_DATE'] = data.HOD_APPROVAL_DATE
+        item['CHANNEL_APPROVAL_ALLOCATION'] = 0
+        let updateData = await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ CODE: data.CODE }, item)
+
+        const data1 = {
+            object: {
+                "projectName": userdata1.PROJECT_NAME,
+                "fundingAgencyName": userdata1.funAjency['NAME'],
+                "piname": userdata1.SHORT_NAME,
+                "deptName": userdata1.department['NAME'],
+            },
+        };
+
+        if (data.HOD_APPROVAL == 1) {
+
+            //     const filePathName = path.resolve(__dirname, './template/hodapprovedemail.ejs');
+            //     const htmlString = fs.readFileSync(filePathName).toString();
+
+            //     const ejsData = await ejs.render(htmlString, data1, function (res, req) {
+            //         res.render('', data1)
+            //     });
+
+            //     this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+        } else {
+
+            // const filePathName = path.resolve(__dirname, './template/hodrejectedemail.ejs');
+            // const htmlString = fs.readFileSync(filePathName).toString();
+
+            // const ejsData = await ejs.render(htmlString, data1, function (res, req) {
+            //     res.render('', data1)
+            // });
+
+            // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+        }
+    }
+
+    //update channel item
+    async updateItem(data) {
+        let date = new Date()
+        var object = {}
+        object['EmpRoleID'] = 7
+
+        let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+            // .leftJoinAndSelect('user.empRole', 'empRole')
+            .leftJoinAndSelect('user.employeeid', 'employeeid')
+            .where("user.EmpRoleID = :role", { role: 7 })
+            .andWhere("employeeid.DPT_CODE = :code", { code: data.DPT_CODE })
+            .getOne()
+
+
+        let userdata1 = await this.MSTEMPROLEDEFINERepository.findOne({
+            relations: ['employeeid'],
+            where: {
+                EmpRoleID: 9
+            }
+        })
+
+
+        let item = new REQUESTITEMPURCHASEPERMISSION()
+        item['CHANNEL_APPROVAL_ALLOCATION'] = data.CHANNEL_APPROVAL_ALLOCATION
+        item['TABLE_COMMENT'] = data.TABLE_COMMENT
+        item['TABLE_NAME'] = data.TABLE_NAME
+        item['CHANNEL_APPROVAL_ALLOCATION_DATE'] = date
+        item['USER_CODE'] = data.USER_CODE
+        let updateData = await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ CODE: data.CODE }, item)
+
+        let proposal = await this.proposalRepository.findOne({
+            relations: ['emp', 'department', 'funAjency'],
+            where: {
+                TRAN_NO: data.TRAN_NO
+            }
+        })
+
+        const data1 = {
+            object: {
+                "projectName": proposal.PROJECT_NAME,
+                "fundingAgencyName": proposal.funAjency['NAME'],
+                "piname": proposal.SHORT_NAME,
+                "deptName": proposal.department['NAME'],
+            },
+        };
+
+        if (data.CHANNEL_APPROVAL_ALLOCATION == 1) {
+
+            // const filePathName = path.resolve(__dirname, './template/tableapprovedemail.ejs');
+            // const htmlString = fs.readFileSync(filePathName).toString();
+
+            // const ejsData = await ejs.render(htmlString, data1, function (res, req) {
+            //     res.render('', data1)
+            // });
+
+            // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.employeeid['EMAIL'])
+
+        } else {
+            // const filePathName = path.resolve(__dirname, './template/tablerejectedemail.ejs');
+            // const htmlString = fs.readFileSync(filePathName).toString();
+
+            // const ejsData = await ejs.render(htmlString, data1, function (res, req) {
+            //     res.render('', data1)
+            // });
+
+            // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+        }
+    }
+
+
+    //insert into TRNITEMPURCHASEPERMISSIONCHANNEL table
+    async insertIntoItemChannel(data) {
+
+        let proposal = await this.proposalRepository.findOne({
+            relations: ['emp', 'department', 'funAjency'],
+            where: {
+                TRAN_NO: data.TRAN_NO
+            }
+        })
+
+
+        const data2 = {
+            object: {
+                "projectName": proposal.PROJECT_NAME,
+                "fundingAgencyName": proposal.funAjency['NAME'],
+                "piname": proposal.SHORT_NAME,
+                "deptName": proposal.department['NAME'],
+            },
+        };
+
+        if (data.Priority == 9) {
+
+            let newaddData = await this.checkChannelRepository.find({
+                where: {
+                    TRAN_NO: data.TRAN_NO,
+                    TRAN_TYPE_CODE: 14,
+                    ITEM_CODE: data.CODE
+                }
+            })
+            if (newaddData.length == 0) {
+
+                let Channel = new CHECKCHANNELPRIORITY();
+
+                Channel['TRAN_NO'] = data.TRAN_NO
+                Channel['APPROVED_LAST_PRIORITY'] = data.APPROVED_LAST_PRIORITY
+                Channel['TRAN_TYPE_CODE'] = data.TRAN_TYPE_CODE
+                Channel['ITEM_CODE'] = data.CODE
+                Channel['STATUS_CODE'] = 0
+
+                const addData = await this.checkChannelRepository.insert(Channel);
+            } else {
+                let data1 = await this.checkChannelRepository.createQueryBuilder("priority")
+                    .update(CHECKCHANNELPRIORITY)
+                    .set({
+                        APPROVED_LAST_PRIORITY: data.APPROVED_LAST_PRIORITY
+                    })
+                    .where("CODE = :CODE", { CODE: newaddData[0].CODE })
+                    .execute();
+            }
+
+            let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+            item['TRAN_NO'] = data.TRAN_NO
+            item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+            item['EMP_CODE'] = data.EMP_CODE
+            item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+            item['EMP_NAME'] = data.EMP_NAME
+            item['CHANN_COMMENT'] = data.CHANN_COMMENT
+            item['DATE'] = data.DATE
+            item['Priority'] = data.Priority
+            item['STATUS_CODE'] = 1
+            item['USER_NAME'] = data.USER_NAME
+            const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+
+            var object = {}
+
+            let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                .leftJoinAndSelect('user.employeeid', 'employeeid')
+                .where("user.EmpRoleID = :code", { code: 10 })
+                .getOne()
+
+            // const filePathName = path.resolve(__dirname, './template/superintendentapprovedemail.ejs');
+            // const htmlString = fs.readFileSync(filePathName).toString();
+
+            // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+            //     res.render('', data2)
+            // });
+            // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+        } else {
+            let addData = await this.checkChannelRepository.findOne({
+                where: {
+                    TRAN_NO: data.TRAN_NO,
+                    TRAN_TYPE_CODE: 14,
+                    ITEM_CODE: data.CODE
+                }
+            })
+
+            if (addData.APPROVED_LAST_PRIORITY == data.Priority) {
+                let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                    .update(REQUESTITEMPURCHASEPERMISSION)
+                    .set({
+                        STATUS_CODE: 1
+                    })
+                    .where("CODE = :CODE", { CODE: data.CODE })
+                    .execute();
+
+                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+                item['TRAN_NO'] = data.TRAN_NO
+                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+                item['EMP_CODE'] = data.EMP_CODE
+                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+                item['EMP_NAME'] = data.EMP_NAME
+                item['CHANN_COMMENT'] = data.CHANN_COMMENT
+                item['DATE'] = data.DATE
+                item['Priority'] = data.Priority
+                item['STATUS_CODE'] = 1
+                item['USER_NAME'] = data.USER_NAME
+                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+
+
+                if (data.Priority == 10) {
+
+                    let userdata1 = await this.proposalRepository.findOne({
+                        relations: ['emp'],
+                        where: {
+                            TRAN_NO: data.TRAN_NO
+                        }
+                    })
+
+                    // const filePathName = path.resolve(__dirname, './template/assistantregistrarapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+
+                } else if (data.Priority == 11) {
+
+                    let userdata1 = await this.proposalRepository.findOne({
+                        relations: ['emp'],
+                        where: {
+                            TRAN_NO: data.TRAN_NO
+                        }
+                    })
+
+                    // const filePathName = path.resolve(__dirname, './template/deputyregistrarapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+
+                } else if (data.Priority == 12) {
+
+
+                    let userdata1 = await this.proposalRepository.findOne({
+                        relations: ['emp'],
+                        where: {
+                            TRAN_NO: data.TRAN_NO
+                        }
+                    })
+
+                    // const filePathName = path.resolve(__dirname, './template/provicechancellorapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+
+                } else if (data.Priority == 13) {
+
+                    let userdata1 = await this.proposalRepository.findOne({
+                        relations: ['emp'],
+                        where: {
+                            TRAN_NO: data.TRAN_NO
+                        }
+                    })
+
+                    // const filePathName = path.resolve(__dirname, './template/vicechancellorapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+
+                }
+
+            } else {
+                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+                item['TRAN_NO'] = data.TRAN_NO
+                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+                item['EMP_CODE'] = data.EMP_CODE
+                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+                item['EMP_NAME'] = data.EMP_NAME
+                item['CHANN_COMMENT'] = data.CHANN_COMMENT
+                item['DATE'] = data.DATE
+                item['Priority'] = data.Priority
+                item['STATUS_CODE'] = 1
+                item['USER_NAME'] = data.USER_NAME
+                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+
+                if (data.Priority == 10) {
+
+                    let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                        .leftJoinAndSelect('user.employeeid', 'employeeid')
+                        .where("user.EmpRoleID = :code", { code: 11 })
+                        .getOne()
+
+                    // const filePathName = path.resolve(__dirname, './template/assistantregistrarapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+                } else if (data.Priority == 11) {
+
+                    let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                        .leftJoinAndSelect('user.employeeid', 'employeeid')
+                        .where("user.EmpRoleID = :code", { code: 12 })
+                        .getOne()
+
+                    // const filePathName = path.resolve(__dirname, './template/deputyregistrarapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+                } else if (data.Priority == 12) {
+
+
+                    let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                        .leftJoinAndSelect('user.employeeid', 'employeeid')
+                        .where("user.EmpRoleID = :code", { code: 13 })
+                        .getOne()
+
+                    // const filePathName = path.resolve(__dirname, './template/provicechancellorapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
+
+                } else if (data.Priority == 13) {
+
+                    let userdata1 = await this.proposalRepository.findOne({
+                        relations: ['emp'],
+                        where: {
+                            TRAN_NO: data.TRAN_NO
+                        }
+                    })
+
+                    // const filePathName = path.resolve(__dirname, './template/vicechancellorapprovedemail.ejs');
+                    // const htmlString = fs.readFileSync(filePathName).toString();
+
+                    // const ejsData = await ejs.render(htmlString, data2, function (res, req) {
+                    //     res.render('', data2)
+                    // });
+
+                    // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata1.emp['EMAIL'])
+
+                }
+            }
+        }
+
+
+
+        // let result = await this.docflowRepository.find({
+        //     where: {
+        //         ROLE_ID: MoreThan(data.role)
+        //     }
+        // })
+        // if (result.length != 0) {
+        //     let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+        //     item['TRAN_NO'] = data.TRAN_NO
+        //     item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+        //     item['EMP_CODE'] = data.EMP_CODE
+        //     item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+        //     item['EMP_NAME'] = data.EMP_NAME
+        //     item['CHANN_COMMENT'] = data.CHANN_COMMENT
+        //     item['DATE'] = data.DATE
+        //     item['Priority'] = data.Priority
+        //     item['STATUS_CODE'] = 1
+        //     item['USER_NAME'] = data.USER_NAME
+        //     const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+        // } else {
+        //     let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+        //         .update(REQUESTITEMPURCHASEPERMISSION)
+        //         .set({
+        //             STATUS_CODE: 1
+        //         })
+        //         .where("TRAN_NO = :TRAN_NO", { TRAN_NO: data.TRAN_NO })
+        //         .execute();
+        //     let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+        //     item['TRAN_NO'] = data.TRAN_NO
+        //     item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+        //     item['EMP_CODE'] = data.EMP_CODE
+        //     item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+        //     item['EMP_NAME'] = data.EMP_NAME
+        //     item['CHANN_COMMENT'] = data.CHANN_COMMENT
+        //     item['DATE'] = data.DATE
+        //     item['Priority'] = data.Priority
+        //     item['STATUS_CODE'] = 1
+        //     item['USER_NAME'] = data.USER_NAME
+        //     const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+        // }
+        return data;
+    }
+
+
+    async insertIntoItemChannel1(data) {
+        let result = await this.docflowRepository.find({
+            where: {
+                ROLE_ID: MoreThan(data.role)
+            }
+        })
+        if (result.length != 0) {
+            if (data.role == 9) {
+                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+                item['TRAN_NO'] = data.TRAN_NO
+                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+                item['EMP_CODE'] = data.EMP_CODE
+                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+                item['EMP_NAME'] = data.EMP_NAME
+                item['DATE'] = data.DATE
+                item['Priority'] = data.Priority
+                item['STATUS_CODE'] = 2
+                item['USER_NAME'] = data.USER_NAME
+                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+                let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                    .update(REQUESTITEMPURCHASEPERMISSION)
+                    .set({
+                        STATUS_CODE: 2
+                    })
+                    .where("CODE = :CODE", { CODE: data.CODE })
+                    .execute();
+            } else {
+                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+                item['TRAN_NO'] = data.TRAN_NO
+                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+                item['EMP_CODE'] = data.EMP_CODE
+                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+                item['EMP_NAME'] = data.EMP_NAME
+                item['DATE'] = data.DATE
+                item['Priority'] = data.Priority
+                item['STATUS_CODE'] = 2
+                item['USER_NAME'] = data.USER_NAME
+                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+            }
+
+        } else {
+            let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                .update(REQUESTITEMPURCHASEPERMISSION)
+                .set({
+                    STATUS_CODE: 2
+                })
+                .where("CODE = :CODE", { CODE: data.CODE })
+                .execute();
+            let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+            item['TRAN_NO'] = data.TRAN_NO
+            item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+            item['EMP_CODE'] = data.EMP_CODE
+            item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+            item['EMP_NAME'] = data.EMP_NAME
+            item['DATE'] = data.DATE
+            item['Priority'] = data.Priority
+            item['STATUS_CODE'] = 2
+            item['USER_NAME'] = data.USER_NAME
+            const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
+        }
+        return data;
+    }
+
+    async getDataByTranNo(TRAN_NO) {
+        let obj = {}
+        obj['TRAN_NO'] = Number(TRAN_NO)
+        let data = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: obj, relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'], })
+        return data
+    }
+
+
+    //insert into actual item purchase with attachment
+    // async insertItemPurchase(data) {
+    //     data.TravelData.forEach(async (element) => {
+    //         let item = new ASACTUALITEMPURCHASE()
+    //         item['TRAN_NO'] = Number(data.TRAN_NO)
+    //         // item['DATE'] = element.DATE
+    //         item['ITEM_PURCHASE_PERMISSION_ID'] = element.CODE
+    //         item['ITEM_TYPE'] = element.ITEM_TYPE
+    //         item['ITEM_HEAD_CODE'] = element.ITEM_HEAD_CODE
+    //         item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
+    //         item['ITEM_SUB_HEAD_CODE'] = element.ITEM_SUB_HEAD_CODE
+    //         item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
+    //         item['ITEM_SELECT_MODE_PURCHASE'] = element.ITEM_SELECT_MODE_PURCHASE
+    //         item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
+    //         item['ITEM_QTY'] = element.ITEM_QTY
+    //         item['ITEM_COST'] = element.ITEM_COST
+    //         item['COMMENT'] = element.COMMENT
+    //         item['STATUS_CODE'] = 0
+    //         item['USER_NAME'] = data.USER_NAME
+    //         let itemPurchase = await this.ASACTUALITEMPURCHASERepository.insert(item)
+    //         element.Document.forEach(async (element) => {
+    //             console.log("Inside Document Loop");
+
+    //             for (const [key, value] of Object.entries(element)) {
+    //                 let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+    //                 let response: any = {};
+    //                 if (!matches || matches.length !== 3) {
+    //                     return null;
+    //                 }
+
+    //                 if (!fs.existsSync('upload')) {
+    //                     fs.mkdirSync('upload', { recursive: true });
+    //                 }
+    //                 if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
+    //                     fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+    //                 }
+
+    //                 response.type = matches[1];
+
+    //                 response.data = Buffer.from(matches[2], 'base64');
+    //                 // const ext = mime.extension(response.type);
+
+    //                 // base64 encoded data doesn't contain commas
+    //                 let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
+
+    //                 const buffer = Buffer.from(matches[2]);
+    //                 const file_size = (buffer.length / 1e+6).toString();
+    //                 const file_name = uniqueFileId();
+    //                 const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
+    //                 console.log("file path", file_path)
+    //                 // fs.writeFile(file_path, response.data, 'base64', function (err) {
+    //                 //     if (err) throw err
+    //                 // })
+
+    //                 try {
+    //                     await fs.promises.writeFile(file_path, response.data);
+    //                     await fs.promises.writeFile(file_path, response.data);
+
+    //                     console.log(fs.existsSync(file_path));
+    //                     console.log("FILE SAVED SUCCESSFULLY");
+    //                     console.log(file_path);
+
+    //                 } catch (err) {
+    //                     console.log("FILE SAVE ERROR", err);
+    //                 }
+    //                 console.log("Current Working Dir =", process.cwd());
+    //                 let document = new ASACTUALITEMPURCHASEATTACH()
+    //                 document['TRAN_NO'] = data.TRAN_NO
+    //                 document['DOC_CODE'] = Number(key)
+    //                 document['ATTACH_PATH'] = file_path
+    //                 document['STATUS_CODE'] = 0
+    //                 document['USER_NAME'] = data.USER_NAME
+
+    //                 const doc = await this.ASACTUALITEMPURCHASEATTACHRepository.insert(document)
+    //             }
+    //         });
+    //     });
+    // }
+
+
+    async insertItemPurchase(data) {
+        // NEW (duplicate guard): the same actual purchase (same project, permission, cost, quantity and comment) was accepted twice
+        // when the button was pressed twice / the request was repeated. A different purchase under the same permission is still allowed.
+        for (const el of (data.TravelData || [])) {
+            const same = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: Number(data.TRAN_NO), ITEM_PURCHASE_PERMISSION_ID: el.CODE, ITEM_COST: el.ITEM_COST, ITEM_QTY: el.ITEM_QTY, COMMENT: el.COMMENT } as any });
+            if (same.length) {
+                throw new BadRequestException('This actual purchase is already entered (same permission, quantity, cost and comment). Please check the list before entering it again.');
+            }
+        }
+
+    for (const travel of data.TravelData) {
+
+        const item = new ASACTUALITEMPURCHASE();
+
+        item['TRAN_NO'] = Number(data.TRAN_NO);
+        item['ITEM_PURCHASE_PERMISSION_ID'] = travel.CODE;
+        item['ITEM_TYPE'] = travel.ITEM_TYPE;
+        item['ITEM_HEAD_CODE'] = travel.ITEM_HEAD_CODE;
+        item['ITEM_HEAD_NAME'] = travel.ITEM_HEAD_NAME;
+        item['ITEM_SUB_HEAD_CODE'] = travel.ITEM_SUB_HEAD_CODE;
+        item['ITEM_SUB_HEAD_NAME'] = travel.ITEM_SUB_HEAD_NAME;
+        item['ITEM_SELECT_MODE_PURCHASE'] = travel.ITEM_SELECT_MODE_PURCHASE;
+        item['ITEM_SELECT_MODE_PURCHASE_NAME'] = travel.ITEM_SELECT_MODE_PURCHASE_NAME;
+        item['ITEM_QTY'] = travel.ITEM_QTY;
+        item['ITEM_COST'] = travel.ITEM_COST;
+        item['COMMENT'] = travel.COMMENT;
+        item['STATUS_CODE'] = 0;
+        item['USER_NAME'] = data.USER_NAME;
+
+        await this.ASACTUALITEMPURCHASERepository.insert(item);
+
+        if (travel.Document && travel.Document.length > 0) {
+
+            for (const docElement of travel.Document) {
+
+                // console.log("Inside Document Loop");
+
+                for (const [key, value] of Object.entries(docElement)) {
+
+                    const matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+
+                    if (!matches || matches.length !== 3) {
+                        continue;
+                    }
+
+                    if (!fs.existsSync('upload')) {
+                        fs.mkdirSync('upload', { recursive: true });
+                    }
+
+                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
+                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                    }
+
+                    const response: any = {};
+                    response.type = matches[1];
+                    response.data = Buffer.from(matches[2], 'base64');
+
+                    const mimeType = value
+                        .toString()
+                        .match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0]
+                        .split('/');
+
+                    const fileName = uniqueFileId();
+                    const filePath = `upload/${data.TRAN_NO}/${fileName}.${mimeType[1]}`;
+
+                    try {
+
+                        await fs.promises.writeFile(
+                            filePath,
+                            response.data
+                        );
+
+                        // console.log("FILE SAVED SUCCESSFULLY");
+                        // console.log(filePath);
+
+                    } catch (err) {
+
+                        // console.log("FILE SAVE ERROR", err);
+                        continue;
+                    }
+
+                    const document = new ASACTUALITEMPURCHASEATTACH();
+
+                    document['TRAN_NO'] = Number(data.TRAN_NO);
+                    document['DOC_CODE'] = Number(key);
+                    document['ATTACH_PATH'] = filePath;
+                    document['STATUS_CODE'] = 0;
+                    document['USER_NAME'] = data.USER_NAME;
+
+                    await this.ASACTUALITEMPURCHASEATTACHRepository.insert(document);
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+    async updateActualItemPurchase(data) {
+        let item = new ASACTUALITEMPURCHASE()
+        item['IS_APPROVED_FINANCE'] = data.IS_APPROVED_FINANCE
+        item['USER_CODE'] = data.USER_CODE
+        item['STATUS_DATE'] = data.STATUS_DATE
+        item['FINANCE_USER_COMMENT'] = data.FINANCE_USER_COMMENT
+        let updateItem = await this.ASACTUALITEMPURCHASERepository.update({ TRAN_NO: data.TRAN_NO }, item)
+        return item
+    }
+
+    async approveFinance(data) {
+        let date = new Date()
+
+        let data1 = await this.ASACTUALITEMPURCHASERepository.createQueryBuilder("proposal")
+            .update(ASACTUALITEMPURCHASE)
+            .set({
+                IS_APPROVED_FINANCE: 1,
+                STATUS_DATE: date,
+                USER_CODE: data.USER_CODE,
+                FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT
+
+            })
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            .execute();
+        // NEW: nothing matched -> the screen used to say "approved" although no actual purchase was approved
+        if (!data1.affected) { throw new BadRequestException('No actual purchase was found for permission ' + data.CODE + ', so nothing was approved'); }
+        return;
+    }
+
+
+    async getasactualitempurchaseAttach() {
+   const data = await this.ASACTUALITEMPURCHASEATTACHRepository
+    .createQueryBuilder('A')
+    .select([
+        'A.TRAN_NO AS TRAN_NO',
+        'A.ATTACH_PATH AS ATTACH_PATH'
+    ])
+    .where('A.STATUS_CODE = :statusCode', {
+        statusCode: 0,
+    })
+    .getRawMany();
+
+    return data;
+}
+
+    async rejectFinance(data) {
+        let date = new Date()
+
+        let data1 = await this.ASACTUALITEMPURCHASERepository.createQueryBuilder("proposal")
+            .update(ASACTUALITEMPURCHASE)
+            .set({
+                IS_APPROVED_FINANCE: 2,
+                STATUS_DATE: date,
+                USER_CODE: data.USER_CODE,
+                FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT
+
+            })
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            .execute();
+        return;
+    }
+
+
+    async approveASHOD(data) {
+
+        let data1 = await this.ASACTUALITEMPURCHASERepository.createQueryBuilder("proposal")
+            .update(ASACTUALITEMPURCHASE)
+            .set({
+                HOD_APPROVAL: data.HOD_APPROVAL,
+                HOD_COMMENT: data.HOD_COMMENT,
+
+            })
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            .execute();
+        return;
+    }
+
+
+    async getItemdata(TRAN_NO) {
+        let data = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+            .leftJoinAndSelect("item.itemTran", "itemTran")
+            .leftJoinAndSelect("item.itemAttachTran", "itemAttachTran")
+            .leftJoinAndSelect("item.ItemPermission", "ItemPermission")
+            .innerJoinAndSelect("itemTran.tranType", "tranType")
+            .innerJoinAndSelect("itemTran.department", "department")
+            .innerJoinAndSelect("itemTran.scheme", "scheme")
+            .innerJoinAndSelect("itemTran.funAjency", "funAjency")
+            .where({ 'CODE': TRAN_NO })
+            .getMany()
+
+        return data;
+
+    }
+
+    async getChannelApproveData(ITEM_PURCHASE_PERMISSION_ID) {
+        let data = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.find({ where: { ITEM_PURCHASE_PERMISSION_ID: ITEM_PURCHASE_PERMISSION_ID } });
+        return data
+    }
+
+    async edit(TRAN_NO): Promise<REQUESTITEMPURCHASEPERMISSION[]> {
+        return await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: TRAN_NO });
+    }
+
+    async editasactual(TRAN_NO): Promise<ASACTUALITEMPURCHASE[]> {
+        return await this.ASACTUALITEMPURCHASERepository.find({ where: TRAN_NO });
+    }
+
+    //status code 0 with emp code datatable api
+    async statusCodetwoDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 0
+        object['EMP_CODE'] = options.filterData
+        object['HOD_APPROVAL'] = 2
+        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    // //status code 2 with emp code datatable api
+    // async statusCodeTwoDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+    //     var object = {}
+    //     object['STATUS_CODE'] = 2
+    //     object['EMP_CODE'] = options.filterData
+    //     const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
+    //         relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+    //         take: options.limit,
+    //         skip: options.page,
+    //         where: object,
+    //         order: { CODE: 'DESC' }
+    //     });
+    //     return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
+    //         data,
+    //         recordsTotal,
+    //     });
+    // }
+
+}

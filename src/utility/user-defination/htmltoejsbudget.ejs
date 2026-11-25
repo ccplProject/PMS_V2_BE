@@ -1,0 +1,120 @@
+<div style="margin-bottom:5%; margin-top:5%">
+
+	<p style="text-align:center"><strong><span style="font-size:22px">SHIVAJI UNIVERSITY, KOLHAPUR</span></strong></p>
+
+	<p style="text-align:center"><strong><span style="font-size:22px">RESEARCH INITIATION SCHEME</span></strong></p>
+
+	<p style="text-align:center"><span style="font-size:18px"><strong>Statement of expenditure in respect of Research
+				Project</strong></span></p>
+
+	<div style="margin-bottom:5%; margin-left:6%; margin-right:5%">
+		<p style="text-align:justify"><span style="font-size:18px">1)&nbsp;Name of Principal Investigator:-
+				<%=object.name%>
+			</span></p>
+
+		<p style="text-align:justify"><span style="font-size:18px">2)&nbsp;Name of College/ Institution:- Shivaji
+				University, Kolhapur.</span></p>
+
+		<p style="text-align:justify"><span style="font-size:18px">3) University approval No. and Date:-
+			<%=object.outwordNo%>  dated  <%=object.startdate%></span></p>
+
+		<p style="text-align:justify"><span style="font-size:18px">4) Title of The Research Project:-&nbsp;
+				<%=object.projectName%>
+			</span></p>
+
+		<p style="text-align:justify"><span style="font-size:18px">5) Effective date of starting the project:-&nbsp;
+				<%=object.projectstartdate%>
+			</span></p>
+
+		<p style="text-align:justify"><span style="font-size:18px">6) Period of Expenditure:- From&nbsp;
+				<%=object.from_date%> to&nbsp; <%=object.to_date%>
+			</span></p>
+
+		<ul>
+			<li style="text-align:justify"><span style="font-size:18px">Details of Expenditure:-</span></li>
+		</ul>
+
+		<table align="center" border="1" cellpadding="1" cellspacing="1" style="width:500px">
+			<thead>
+				<tr>
+					<th scope="row">Item</th>
+					<th colspan="3" rowspan="1" scope="col">
+						<p>First Year</p>
+
+						<p><span style="font-size:18px">
+								<%=object.year%>
+							</span></p>
+					</th>
+				</tr>
+			</thead>
+			<tbody>
+				<tr>
+					<th scope="row">&nbsp;</th>
+					<td style="text-align:center">Sanctioned Amount (Rs.)</td>
+					<td style="text-align:center">Expenses Incurred (Rs.)</td>
+					<td>
+						<p style="text-align:center">Balance Amount(Rs.)</p>
+
+						<p style="text-align:center">(b-c)</p>
+					</td>
+
+				</tr>
+				<tr>
+					<th scope="row">a</th>
+					<td style="text-align:center">b</td>
+					<td style="text-align:center">c</td>
+					<td style="text-align:center">d</td>
+
+				</tr>
+				<% for(var data of object1.tableresponse) { %>
+					<% for(var bud of data.BUDGET) { %>
+						<tr>
+							<th scope="row">
+								<%-bud.ITEM_HEAD_NAME%>
+							</th>
+							<td style="text-align:center">
+								<%-bud.ITEM_COST%>
+							</td>
+							<td style="text-align:center">
+								<%-bud.TotHeadCount%>
+							</td>
+							<td style="text-align:center">
+								<%-bud.sub%>
+							</td>
+						</tr>
+						<% } %>
+							<% } %>
+								<% for(var data of object1.tableresponse) { %>
+									<tr>
+										<th scope="row">Total (Rs.)</th>
+										<td style="text-align:center">
+											<%-data.cost_tot%>
+										</td>
+										<td style="text-align:center">
+											<%-data.tot_TotHeadCount%>
+										</td>
+										<td style="text-align:center">
+											<%-data.tot_sub%>
+										</td>
+									</tr>
+									<% } %>
+
+										<tr>
+											<th scope="row">Total due amount from university</th>
+											<td colspan="3" rowspan="1" style="text-align:justify">&nbsp;</td>
+
+										</tr>
+			</tbody>
+		</table>
+		<ul>
+			<li style="text-align:justify"><span style="font-size:18px">&nbsp;(1) As a result of check or audit
+					objective,&nbsp;&nbsp;some irregularity is noticed, at a later date, action will be taken to refund,
+					adjust or regularize the objected amounts.&nbsp;</span></li>
+			<li style="text-align:justify"><span style="font-size:18px">&nbsp;(2) It is certified that the grant of Rs. <%=object.received%>/- ( <%=object.receivedword%>) received from the university under the scheme of support for Research Project entitled <%=object.projectName%> vide University letter No. <%=object.outwordNo%> dated <%=object.startdate%> has been fully utilized for the purpose for which it was sanctioned and in accordance with the term and conditions laid down by the university.
+				</span></li>
+		</ul>
+	</div><br>
+	<p style="text-align:center"><span style="font-size:18px">Principal Investigator&nbsp; &nbsp; &nbsp; &nbsp; &nbsp;
+			&nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; Statutory Auditor&nbsp; &nbsp; &nbsp;
+			&nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; Principal</span></p>
+</div>

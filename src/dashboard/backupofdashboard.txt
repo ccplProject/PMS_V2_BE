@@ -1,0 +1,53 @@
+    async load(options: PaginationOptionsInterface,): Promise<Pagination<MSTFUNDINGAGENCY[]>> {
+        var object = {}
+        for (var key in options.filterData) {
+            if (key == 'CODE') {
+                object[key] = options.filterData[key];
+            } else {
+                object[key] = ILike(`%${options.filterData[key]}%`)
+            }
+        }
+        const [data, recordsTotal] = await this.MSTFUNDINGAGENCYRepository.findAndCount({
+            relations: ['proposal', 'proposal.funAjency'],
+            take: options.limit,
+            skip: options.page,
+            where: object,
+            order: { CODE: 'DESC' }
+        });
+        data.forEach(element => {
+            let Comcount = 0
+            let inprocount = 0
+            let stopcount = 0
+            element.proposal.forEach(ele => {
+                if (ele.FUNDING_AGENCY_STATUS == 1) {
+                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
+
+                        Comcount = Comcount + 1
+                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
+                        inprocount = inprocount + 1
+                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
+                        stopcount = stopcount + 1
+                    }
+                }
+            });
+            element['Complete'] = Comcount
+            element['Inprocess'] = inprocount
+            element['Stopped'] = stopcount
+        });
+        return new Pagination<MSTFUNDINGAGENCY[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    
+    @Post()
+    async load(@Request() request, @Body() dataTableParameters: PaginationDto
+    ): Promise<Pagination<MSTFUNDINGAGENCY>> {
+        return await this.service.load({
+            limit: request.query.hasOwnProperty('limit') ? request.query.limit : dataTableParameters.length,
+            page: request.query.hasOwnProperty('page') ? request.query.page : dataTableParameters.start,
+            filterData: dataTableParameters.filterData,
+
+        });
+    }
