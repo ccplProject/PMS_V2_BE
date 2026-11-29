@@ -62,6 +62,30 @@ export class PROGRESSREPORTFINAL {
     @Column({ nullable: true })
     USER_NAME: string
 
+    @Column({ nullable: true })
+    PROJECT_YEAR: number
+
+    @Column({ nullable: true })
+    COMPLETION_DATE: string
+
+    @Column({ nullable: true })
+    SANCTIONED_AMOUNT: string
+
+    @Column({ nullable: true })
+    RECEIVED_AMOUNT: string
+
+    @Column({ nullable: true })
+    EXPENDITURE_AMOUNT: string
+
+    @Column({ nullable: true })
+    UNSPENT_BALANCE: string
+
+    @Column({ type: 'text', nullable: true })
+    ACHIEVEMENT_SUMMARY: string
+
+    @Column({ type: 'text', nullable: true })
+    REMARKS: string
+
     @OneToMany(() => PROGRESSREPORTFINALATTACH, finalReportCode => finalReportCode.finalReportCode, {
         cascade: ["insert", "update"]
     })

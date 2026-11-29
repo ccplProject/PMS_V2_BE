@@ -16,6 +16,11 @@ export class TravelController {
         return this.service.insert(data)
     }
 
+    @Get('/checkPending/:TRAN_NO')
+    async checkPending(@Param('TRAN_NO') TRAN_NO) {
+        return this.service.checkPending(TRAN_NO);
+    }
+
     @Get('edit/:TRAN_NO')
     async edit(@Param() TRAN_NO): Promise<REQUESTTRAVELPERMISSION[]> {
         return this.service.edit(TRAN_NO)
@@ -72,6 +77,16 @@ export class TravelController {
             page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
             filterData: dataTableParameters.filterData,
 
+        });
+    }
+
+    @Post('/statusZeroDept1')
+    async statusCodeZeroDataDept1(@Request() request, @Body() dataTableParameters: PaginationDto
+    ): Promise<Pagination<TRAVELPLANAME>> {
+        return await this.service.statusCodeZeroDataDept1({
+            limit: Object.prototype.hasOwnProperty.call(request.query, 'limit') ? request.query.limit : dataTableParameters.length,
+            page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
+            filterData: dataTableParameters.filterData,
         });
     }
     @Post('/statusZerohod')

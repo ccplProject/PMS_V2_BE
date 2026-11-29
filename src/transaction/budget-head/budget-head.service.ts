@@ -40,51 +40,53 @@ export class BudgetHeadService {
   ) { }
 
   async insertBudget(data) {
+    const normalizeType = (t: any) => (/non[\s-]*rec/i.test(String(t || '')) ? 'Non Recurring' : 'Recurring');
+    const incomingList: any[] = Array.isArray(data['budgetHeadName']) ? data['budgetHeadName'] : [];
+    const existingRows = await this.bugetheadRepository.find({ where: { TRAN_NO: data.TRAN_NO } });
 
-    let result = await this.bugetheadRepository.find({ where: { TRAN_NO: data.TRAN_NO } })
-    if (result.length != 0) {
-      const res1 = result.filter((page1) => data['budgetHeadName'].find(page2 => page1.ITEM_HEAD_CODE === page2.value))
-      await Promise.all((data['budgetHeadName'] as any[]).map(async element => {
-        if (res1.find(data => data['ITEM_HEAD_CODE'] == element.value)) {
-          let res = res1.find(data => data['ITEM_HEAD_CODE'] == element.value)
-          let updateData = new TRNPMSPROPOSALBUDGETHEAD();
-          updateData['BUDGET_HEAD'] = element.Amount
-          updateData['RECEIPT_HEAD'] = element.receipt
+    await Promise.all(
+      incomingList.map(async (element) => {
+        const itemType = element.itemType ? normalizeType(element.itemType) : null;
+        const matched = existingRows.find((row: any) => {
+          if (row.ITEM_HEAD_CODE != element.value) return false;
+          if (!itemType || !row.ITEM_TYPE) return true;
+          return normalizeType(row.ITEM_TYPE) === itemType;
+        });
 
-          return await this.bugetheadRepository.update(res.CODE, updateData);   // (was not awaited)
-        } else {
-          // NEW: a head that is not saved yet used to be ignored without any message
-          let gridData = new TRNPMSPROPOSALBUDGETHEAD();
-          gridData['TRAN_NO'] = data.TRAN_NO;
-          gridData['ITEM_HEAD_CODE'] = element?.value;
-          gridData['STATUS_CODE'] = 0;
-          gridData['BUDGET_HEAD'] = element.hasOwnProperty('Amount') ? element.Amount : '-';
-          gridData['RECEIPT_HEAD'] = element.hasOwnProperty('Amount') ? element.receipt : '-';
-          return await this.bugetheadRepository.save(gridData);
-        }
-      }));
-    } else {
-      if (data['budgetHeadName'].length != 0) {
-        // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-        await Promise.all((data['budgetHeadName']).map(async element => {
-          // console.log("element" , element)
-          let gridData = new TRNPMSPROPOSALBUDGETHEAD();
-          gridData['TRAN_NO'] = data.TRAN_NO;
-          gridData['ITEM_HEAD_CODE'] = element?.value;
-          gridData['STATUS_CODE'] = 0;
+        const rawHead = String(element?.Amount || '').trim();
+        const budgetHeadVal = rawHead || (itemType === 'Non Recurring' ? 'B.2.P.106' : 'A.2.P.51');
+        const rawReceipt = String(element?.receipt || '').trim();
+        const receiptHeadVal = rawReceipt || budgetHeadVal;
 
-          if (element.hasOwnProperty('Amount')) {
-            gridData['BUDGET_HEAD'] = element?.Amount;
-            gridData['RECEIPT_HEAD'] = element?.receipt;
-          } else {
-            gridData['BUDGET_HEAD'] = '-';
-            gridData['RECEIPT_HEAD'] = '-'
+        if (matched) {
+          const updateData = new TRNPMSPROPOSALBUDGETHEAD();
+          updateData['BUDGET_HEAD'] = budgetHeadVal;
+          updateData['RECEIPT_HEAD'] = receiptHeadVal;
+          if (itemType) {
+            updateData['ITEM_TYPE'] = itemType;
           }
-          let result1 = await this.bugetheadRepository.save(gridData)
-        }));
-      }
-    }
+          await this.bugetheadRepository.update(matched.CODE, updateData);
+        } else {
+          const gridData = new TRNPMSPROPOSALBUDGETHEAD();
+          gridData['TRAN_NO'] = data.TRAN_NO;
+          gridData['ITEM_HEAD_CODE'] = element?.value;
+          if (itemType) {
+            gridData['ITEM_TYPE'] = itemType;
+          }
+          gridData['STATUS_CODE'] = 0;
+          gridData['BUDGET_HEAD'] = budgetHeadVal;
+          gridData['RECEIPT_HEAD'] = receiptHeadVal;
+          await this.bugetheadRepository.save(gridData);
+        }
 
+        // Keep TRNPMSPROPOSALPSANCTIONBUDGET.BUDGET_HEAD synced for the mapped head
+        const sancWhere: any = { TRAN_NO: data.TRAN_NO, ITEM_HEAD_CODE: element?.value };
+        if (itemType) {
+          sancWhere.ITEM_TYPE = itemType;
+        }
+        await this.sanctionBudgetRepository.update(sancWhere, { BUDGET_HEAD: budgetHeadVal });
+      })
+    );
   }
 
   async insertReceipt(data) {
@@ -809,7 +811,7 @@ export class BudgetHeadService {
 
   async edit(TRAN_NO): Promise<TRNPMSPROPOSAL> {
     return await this.proposalRepository.findOne({ where: TRAN_NO,
-      relations: ['tranType', 'department', 'scheme', 'funAjency', 'proposalAttachment', 'proposalAttachment.document', 'proposedBudget', 'proposedBudget.itemHead', 'fundingAgency', 'fundingAgencyAttach', 'SanctionBudgetTran', 'SanctionBudgetTran.SanctionBudgetItem', 'SanctionBudgetTran.SanctionBudgetItemSubHead', 'fundingAgencyAttach.fundingAgencyAttachDoc', 'tablebudgetattach', 'tablebudgetattach.tableAttachBudgetDoc'],
+      relations: ['tranType', 'department', 'scheme', 'funAjency', 'proposalAttachment', 'proposalAttachment.document', 'proposedBudget', 'proposedBudget.itemHead', 'fundingAgency', 'fundingAgencyAttach', 'SanctionBudgetTran', 'SanctionBudgetTran.SanctionBudgetItem', 'SanctionBudgetTran.SanctionBudgetItemSubHead', 'fundingAgencyAttach.fundingAgencyAttachDoc', 'tablebudgetattach', 'tablebudgetattach.tableAttachBudgetDoc', 'budgethead', 'paymentTran', 'sancamount'],
     });
   }
   async getBudgetHead(TRAN_NO): Promise<TRNPMSPROPOSALBUDGETHEAD[]> {
@@ -922,20 +924,45 @@ export class BudgetHeadService {
   }
 
   async load1(options: PaginationOptionsInterface,): Promise<Pagination1<TRNPMSPROPOSALBUDGETHEADI[]>> {
-    var object = {}
-    object['STATUS_CODE'] = 0
-    const [data, recordsTotal] = await this.budgetRepository.createQueryBuilder('budget')
+    // Include rows still awaiting initial payment OR remaining multi-year (e.g. 2nd year) grant installments
+    const allRows = await this.budgetRepository.createQueryBuilder('budget')
       .leftJoinAndSelect('budget.budgetTran', 'budgetTran')
       .leftJoinAndSelect('budgetTran.department', 'department')
       .leftJoinAndSelect('budgetTran.scheme', 'scheme')
       .leftJoinAndSelect('budgetTran.funAjency', 'funAjency')
-      .take(options.limit)
-      .skip(options.page)
-      .where(object)
-      .getManyAndCount()
+      .leftJoinAndSelect('budgetTran.paymentTran', 'paymentTran')
+      .leftJoinAndSelect('budgetTran.sancamount', 'sancamount')
+      .leftJoinAndSelect('budgetTran.SanctionBudgetTran', 'SanctionBudgetTran')
+      .leftJoinAndSelect('budgetTran.proposedBudget', 'proposedBudget')
+      .orderBy('budget.CODE', 'DESC')
+      .getMany();
+
+    const toNum = (v: any) => {
+      const n = Number(String(v ?? '0').replace(/,/g, ''));
+      return isFinite(n) ? n : 0;
+    };
+
+    const filtered = allRows.filter((row: any) => {
+      if (Number(row.STATUS_CODE) === 0) return true;
+      const p: any = row.budgetTran;
+      if (!p) return false;
+      const sancRows = p.sancamount || [];
+      const sumYr = sancRows.reduce((s: number, r: any) => s + toNum(r.SANCTION_YEAR_AMOUNT), 0);
+      const maxTot = sancRows.reduce((m: number, r: any) => Math.max(m, toNum(r.TOTAL_SANCTION_AMT)), 0);
+      const budgetTot = (p.SanctionBudgetTran || []).reduce((s: number, r: any) => s + toNum(r.ITEM_SANC_COST || r.ITEM_COST), 0);
+      const propTot = (p.proposedBudget || []).reduce((s: number, r: any) => s + toNum(r.ITEM_COST), 0);
+      const totalSanction = Math.max(sumYr, maxTot) || budgetTot || propTot || toNum(p.TRAN_AMOUNT);
+      const totalReceived = (p.paymentTran || []).reduce((s: number, r: any) => s + toNum(r.DEPOSIT_AMOUNT), 0);
+      return totalSanction > 0 && totalReceived + 0.01 < totalSanction;
+    });
+
+    const pageStart = Number(options?.page) || 0;
+    const limit = Number(options?.limit) || filtered.length || 10;
+    const data = filtered.slice(pageStart, pageStart + limit);
+
     return new Pagination1<TRNPMSPROPOSALBUDGETHEADI[]>({
       data,
-      recordsTotal,
+      recordsTotal: filtered.length,
     });
 
 

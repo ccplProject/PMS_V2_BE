@@ -96,6 +96,37 @@ export class TravelService {
         }
     }
 
+    private parseOptionalInt(value: any): number | null {
+        if (value === undefined || value === null) {
+            return null;
+        }
+        const text = String(value).trim();
+        if (!text) {
+            return null;
+        }
+        const parsed = parseInt(text, 10);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    async checkPending(tranNoRaw: any) {
+        const tranNo = this.parseOptionalInt(tranNoRaw);
+        if (tranNo === null) {
+            return { hasPending: false };
+        }
+        const existingPending = await this.TRAVELPLANAMERepository.findOne({
+            where: {
+                TRAN_NO: tranNo,
+                STATUS_CODE: In([0, 2])
+            },
+            relations: ['travelName']
+        });
+        const hasValidItems = existingPending && Array.isArray(existingPending.travelName) && existingPending.travelName.length > 0;
+        return {
+            hasPending: !!hasValidItems,
+            pendingCode: hasValidItems ? existingPending.CODE : null
+        };
+    }
+
     //insert into travel permission and attachment
     async insert(data) {
         await this.checkTravelBalance(data);
@@ -446,6 +477,31 @@ export class TravelService {
             .andWhere("travel.DEPARTMENT_ALLOCATED_TABLE =:filter", { filter: options.filterData })
             .orderBy('travel.CODE', 'DESC')
             .getManyAndCount()
+        return new Pagination<TRAVELPLANAME[]>({
+            data,
+            recordsTotal,
+        });
+    }
+
+    async statusCodeZeroDataDept1(options: PaginationOptionsInterface): Promise<Pagination<TRAVELPLANAME[]>> {
+        var object = {}
+        object['STATUS_CODE'] = 0
+        object['CHANNEL_APPROVAL_ALLOCATION'] = 0
+        object['HOD_APPROVAL'] = 1
+
+        const [data, recordsTotal] = await this.TRAVELPLANAMERepository.createQueryBuilder('travel')
+            .leftJoinAndSelect("travel.travelName", "travelName")
+            .leftJoinAndSelect("travel.travelNameTran", "travelNameTran")
+            .leftJoinAndSelect("travelName.travelTran", "travelTran")
+            .leftJoinAndSelect("travelNameTran.tranType", "tranType")
+            .leftJoinAndSelect("travelNameTran.department", "department")
+            .leftJoinAndSelect("travelNameTran.scheme", "scheme")
+            .leftJoinAndSelect("travelNameTran.funAjency", "funAjency")
+            .take(options.limit)
+            .skip(options.page)
+            .where(object)
+            .orderBy('travel.CODE', 'DESC')
+            .getManyAndCount();
         return new Pagination<TRAVELPLANAME[]>({
             data,
             recordsTotal,
@@ -1166,7 +1222,10 @@ export class TravelService {
             })
 
 
-            if (addData.APPROVED_LAST_PRIORITY == data.Priority) {
+            const targetPriority = Number(addData?.APPROVED_LAST_PRIORITY) || 12;
+            const isFinalApproval = (addData && addData.APPROVED_LAST_PRIORITY && addData.APPROVED_LAST_PRIORITY == data.Priority) || data.Priority >= targetPriority || (!addData && data.Priority >= 10);
+
+            if (isFinalApproval) {
 
                 let data1 = await this.TRAVELPLANAMERepository.createQueryBuilder("proposal")
                     .update(TRAVELPLANAME)
@@ -1188,6 +1247,54 @@ export class TravelService {
                 proposalChannel['STATUS_CODE'] = 1
 
                 const add = await this.TRNTRAVELPERMISSIONCHANNELRepository.insert(proposalChannel);
+
+                // Forward travel items and attached bills to pgbills123 (Accounts / Finance Section)
+                const reqTravelList = await this.REQUESTTRAVELPERMISSIONRepository.find({
+                    where: { TRAVEL_NAME_CODE: data.CODE }
+                });
+
+                for (const reqItem of reqTravelList) {
+                    const existingActual = await this.ASACTUALTRAVELESTIMATERepository.findOne({
+                        where: {
+                            TRAVEL_PERMISSION_ID: data.CODE,
+                            TRAVEL_FROM: reqItem.TRAVEL_FROM,
+                            TRAVEL_TO: reqItem.TRAVEL_TO
+                        }
+                    });
+                    if (!existingActual) {
+                        const actual = new ASACTUALTRAVELESTIMATE();
+                        actual['TRAN_NO'] = data.TRAN_NO;
+                        actual['TRAVEL_PERMISSION_ID'] = data.CODE;
+                        actual['DATE'] = reqItem.TRAVEL_START_DATE || new Date().toISOString();
+                        actual['TRAVEL_FROM'] = reqItem.TRAVEL_FROM;
+                        actual['TRAVEL_TO'] = reqItem.TRAVEL_TO;
+                        actual['TRAVEL_MODE_ID'] = Number(reqItem.TRAVEL_MODE_ID) || null;
+                        actual['TRAVEL_MODE_NAME'] = reqItem.TRAVEL_MODE_NAME;
+                        actual['ACTUAL_EXPENDITURE'] = reqItem.APPROX_EXPENDITURE;
+                        actual['TRAVEL_START_DATE'] = reqItem.TRAVEL_START_DATE;
+                        actual['TRAVEL_END_DATE'] = reqItem.TRAVEL_END_DATE;
+                        actual['COMMENT'] = reqItem.COMMENT;
+                        actual['HOD_APPROVAL'] = 1;
+                        actual['IS_APPROVED_FINANCE'] = 0; // Pending pgbills123 (Finance) approval
+                        actual['STATUS_CODE'] = 0;
+                        actual['USER_NAME'] = reqItem.USER_NAME || data.USER_NAME;
+                        await this.ASACTUALTRAVELESTIMATERepository.insert(actual);
+
+                        // Also copy attached bills
+                        const attachList = await this.REQUESTTRAVELPERMISSIONATTACHRepository.find({
+                            where: { TRAVEL_CODE: reqItem.CODE }
+                        });
+                        for (const att of attachList) {
+                            const actualAtt = new ASACTUALTRAVELESTIMATEATTACH();
+                            actualAtt['TRAN_NO'] = data.TRAN_NO;
+                            actualAtt['DOC_CODE'] = att.DOC_CODE;
+                            actualAtt['ATTACH_PATH'] = att.ATTACH_PATH;
+                            actualAtt['STATUS_CODE'] = 0;
+                            actualAtt['USER_NAME'] = att.USER_NAME;
+                            await this.ASACTUALTRAVELESTIMATEATTACHRepository.insert(actualAtt);
+                        }
+                    }
+                }
 
                 if (data.Priority == 10) {
 
@@ -1486,7 +1593,7 @@ export class TravelService {
                     STATUS_DATE: date,
                     USER_CODE: data.USER_CODE,
                     FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT,
-                    ACTUAL_EXPENDITURE: element.Amount
+                    ACTUAL_EXPENDITURE: element.Amount || element.ACTUAL_EXPENDITURE
                 })
                 .where("TRAVEL_PERMISSION_ID = :TRAVEL_PERMISSION_ID", { TRAVEL_PERMISSION_ID: data.CODE })
                 // .andWhere("CODE =:CODE",{CODE: element.CODE})

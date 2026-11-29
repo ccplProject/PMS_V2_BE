@@ -4,4 +4,6 @@ export class PaginationOptionsInterface {
     page: number;
     filterData: any;
     DeptCode?: any;
+    TableCode?: any;
+    includeAll?: boolean;
 } 

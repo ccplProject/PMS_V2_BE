@@ -172,13 +172,22 @@ export class UserDefinationService {
     if (!caller) {
       userdefination.EMP_ROLE_CODE = [4];
       userdefination.EMP_SUB_ROLE_CODE = null;
+      userdefination.STATUS_CODE = 1;
     }
+    userdefination.NAME = String(userdefination.NAME || '').trim();
+    userdefination.USERNAME = String(userdefination.USERNAME || '').trim();
+    userdefination.EMAIL = String(userdefination.EMAIL || '').trim();
+    userdefination.CONTACT = String(userdefination.CONTACT || '').trim();
+    userdefination.DPT_CODE = Number(userdefination.DPT_CODE);
+
+    if (!userdefination.NAME || !userdefination.USERNAME || !userdefination.PASSWORD || !Number.isFinite(userdefination.DPT_CODE)) {
+      throw new BadRequestException('Name, Department, Username and Password are required');
+    }
+
     // NEW: username must be unique (login picks the first match, a duplicate could hijack an account)
-    if (userdefination.USERNAME) {
-      const exists = await this.formPostEmpRepository.count({ where: { USERNAME: userdefination.USERNAME } });
-      if (exists) {
-        throw new BadRequestException('Username already exists');
-      }
+    const exists = await this.formPostEmpRepository.count({ where: { USERNAME: userdefination.USERNAME } });
+    if (exists) {
+      throw new BadRequestException('Username already exists');
     }
     const hash = await bcrypt.hash(userdefination.PASSWORD, 10);
     userdefination.PASSWORD = hash;
@@ -195,25 +204,22 @@ export class UserDefinationService {
       emp['USERNAME'] = userdefination.USERNAME;
       emp['PASSWORD'] = userdefination.PASSWORD;
       emp['DATE'] = moment().format("DD/MM/YYYY");
-      emp['STATUS_CODE'] = userdefination.STATUS_CODE;
+      emp['STATUS_CODE'] = userdefination.STATUS_CODE ?? 1;
       result = await this.formPostEmpRepository.save(emp);
-
-
     } else {
       result = await this.formPostEmpRepository.save(userdefination);
-
     }
-
 
     //insert role id 
     for (let i = 0; i < userdefination.EMP_ROLE_CODE.length; i++) {
-      const roleDefine = new ROLE_DEFINE();
+      const roleDefine = new MSTEMPROLEDEFINE();
       roleDefine['EmpRoleID'] = userdefination.EMP_ROLE_CODE[i];
       roleDefine['UserId'] = result.EMP_CODE;
 
-      const roledata = await this.empRoleDefineRepository.save(roleDefine)
+      await this.empRoleDefineRepository.save(roleDefine)
     }
-    return result;
+    const { PASSWORD, ...safeResult } = result as any;
+    return safeResult;
   }
 
   //featch single row data from database

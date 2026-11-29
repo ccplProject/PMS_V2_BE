@@ -113,4 +113,9 @@ export class DashboardController {
     loadProject1() {
         return this.service.loadProject1();
     }
+
+    @Get('/loginApprovalReport')
+    loginApprovalReport() {
+        return this.service.loginApprovalReport();
+    }
 }

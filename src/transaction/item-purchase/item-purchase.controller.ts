@@ -54,7 +54,7 @@ export class ItemPurchaseController {
         });
     }
 
- @Post('/statusCodeZeroDataChannel')
+    @Post('/statusCodeZeroDataChannel')
     async statusCodeZeroDataChannel(@Request() request, @Body() dataTableParameters: PaginationDto
     ): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION>> {
         return await this.service.statusCodeZeroDataChannel({
@@ -65,7 +65,7 @@ export class ItemPurchaseController {
         });
     }
 
-      @Post('/statusCodeZeroSuperident')
+    @Post('/statusCodeZeroSuperident')
     async statusCodeZeroSuperident(@Request() request, @Body() dataTableParameters: PaginationDto
     ): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION>> {
         return await this.service.statusCodeZeroSuperident({
@@ -266,7 +266,7 @@ export class ItemPurchaseController {
     }
 
 
-     @Get('/getasactualitempurchaseAttach')
+    @Get('/getasactualitempurchaseAttach')
     getasactualitempurchaseAttach() {
         return this.service.getasactualitempurchaseAttach();
 

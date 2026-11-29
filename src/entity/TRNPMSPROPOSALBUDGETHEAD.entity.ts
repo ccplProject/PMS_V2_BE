@@ -28,6 +28,9 @@ export class TRNPMSPROPOSALBUDGETHEAD {
     itemofHead: MSTPROJECTITEMHEAD[];
 
     @Column({ nullable: true })
+    ITEM_TYPE: string
+
+    @Column({ nullable: true })
     BUDGET_HEAD: string
 
     @Column({ nullable: true })

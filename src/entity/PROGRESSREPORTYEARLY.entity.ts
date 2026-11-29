@@ -32,6 +32,9 @@ export class PROGRESSREPORTYEARLY {
     @Column({ nullable: true })
     FINANCIAL_YEAR: string
 
+    @Column({ nullable: true })
+    PROJECT_YEAR: number
+
     @CreateDateColumn({ nullable: true })
     SYSADD_DATETIME: Date
 

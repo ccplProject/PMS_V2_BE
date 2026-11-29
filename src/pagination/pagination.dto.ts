@@ -4,4 +4,6 @@ export class PaginationDto {
     length:number;
     filterData:any;
     DeptCode?: any;
+    TableCode?: any;
+    includeAll?: boolean;
 } 

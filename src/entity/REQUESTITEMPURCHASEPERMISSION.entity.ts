@@ -107,6 +107,9 @@ export class REQUESTITEMPURCHASEPERMISSION {
     CHANNEL_APPROVAL_ALLOCATION: number
 
     @Column({ nullable: true })
+    DEPARTMENT_ALLOCATED_TABLE: number
+
+    @Column({ nullable: true })
     CHANNEL_APPROVAL_ALLOCATION_DATE: Date
 
     @Column({ nullable: true })

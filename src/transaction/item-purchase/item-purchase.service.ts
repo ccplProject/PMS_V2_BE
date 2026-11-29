@@ -38,8 +38,24 @@ export class ItemPurchaseService {
         @InjectRepository(MSTCOMMDEPARTMENT) private readonly MSTCOMMDEPARTMENTRepository: Repository<MSTCOMMDEPARTMENT>,
     ) { }
 
+    private parseOptionalInt(value: any): number | null {
+        if (value === undefined || value === null) {
+            return null;
+        }
+        const text = String(value).trim();
+        if (!text) {
+            return null;
+        }
+        const parsed = parseInt(text, 10);
+        return Number.isFinite(parsed) ? parsed : null;
+    }
+
     //status code 0 datatable api
     async statusCodeZeroData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        const deptCode = this.parseOptionalInt(options.filterData);
+        if (deptCode === null) {
+            return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({ data: [], recordsTotal: 0 });
+        }
         var object = {}
         object['HOD_APPROVAL'] = 0
         let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
@@ -53,7 +69,7 @@ export class ItemPurchaseService {
         let count = 0
         if (data.length != 0) {
             for (let i = 0; i <= data.length - 1; i++) {
-                if (options.filterData == data[i]['itemTran']['department']['CODE']) {
+                if (deptCode == data[i]?.['itemTran']?.['department']?.['CODE']) {
                     newdata.push(data[i])
                     count++
                 }
@@ -69,6 +85,7 @@ export class ItemPurchaseService {
     }
 
     async statusCodetwoData(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        const filterVal = this.parseOptionalInt(options.filterData);
         var object = {}
         object['HOD_APPROVAL'] = 1
         object['CHANNEL_APPROVAL_ALLOCATION'] = 2
@@ -83,7 +100,7 @@ export class ItemPurchaseService {
         let count = 0
         if (data.length != 0) {
             for (let i = 0; i <= data.length - 1; i++) {
-                if (options.filterData == data[i]['itemTran']['department']['CODE']) {
+                if (filterVal !== null && (filterVal == data[i]?.['itemTran']?.['DEPARTMENT_ALLOCATED_TABLE'] || filterVal == data[i]?.['DEPARTMENT_ALLOCATED_TABLE'])) {
                     newdata.push(data[i])
                     count++
                 }
@@ -152,20 +169,21 @@ export class ItemPurchaseService {
 
     //status code 0 datatable api
     async statusCodeZeroTable(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
-        var object = {}
-        object['HOD_APPROVAL'] = 1
-        object['CHANNEL_APPROVAL_ALLOCATION'] = 0
+        const filterVal = this.parseOptionalInt(options.filterData);
         let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
             relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
             take: options.limit,
             skip: options.page,
-            where: object,
+            where: [
+                { HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 },
+                { HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 2, STATUS_CODE: 2 }
+            ],
             order: { CODE: 'DESC' }
         });
         let newdata = []
         let count = 0
         for (let i = 0; i <= data.length - 1; i++) {
-            if (options.filterData == data[i]['itemTran']['DEPARTMENT_ALLOCATED_TABLE']) {
+            if (filterVal !== null && (filterVal == data[i]?.['itemTran']?.['DEPARTMENT_ALLOCATED_TABLE'] || filterVal == data[i]?.['DEPARTMENT_ALLOCATED_TABLE'])) {
                 newdata.push(data[i])
                 count++
             }
@@ -306,55 +324,16 @@ export class ItemPurchaseService {
 
 
     async statusCodeZeroDataChannel(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
-        var object = {}
-        object['CHANNEL_APPROVAL_ALLOCATION'] = 1
         let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
             relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemID'],
-            // take: options.limit,
-            // skip: options.   page,
-            where: object,
+            take: options.limit,
+            skip: options.page,
+            where: [
+                { CHANNEL_APPROVAL_ALLOCATION: 1, STATUS_CODE: 0 },
+                { CHANNEL_APPROVAL_ALLOCATION: 1, STATUS_CODE: 2 }
+            ],
             order: { CODE: 'DESC' }
         });
-
-        // let count = 0
-        // let newData = []
-        // if (data.length != 0) {
-        //     for (let i = 0; i <= data.length - 1; i++) {
-        //         if (data[i].STATUS_CODE == 0 || data[i].STATUS_CODE == 2) {
-
-        //             if (options.filterData == 9) {
-        //                 if (data[i].ItemID.length == 0) {
-        //                     newData.push(data[i])
-        //                     count++
-        //                 } else {
-        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
-        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
-        //                             newData.push(data[i])
-        //                             count++
-        //                         }
-        //                     }
-        //                 }
-        //             } else {
-        //                 if (data[i].ItemID.length != 0) {
-        //                     if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData - 1) {
-        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 1) {
-        //                             newData.push(data[i])
-        //                             count++
-        //                         }
-        //                     } else if (data[i].ItemID[data[i].ItemID.length - 1].Priority == options.filterData + 1) {
-        //                         if (data[i].ItemID[data[i].ItemID.length - 1].STATUS_CODE == 2) {
-        //                             newData.push(data[i])
-        //                             count++
-        //                         }
-        //                     }
-        //                 }
-        //             }
-        //         }
-        //     }
-        // }
-
-        // data = newData
-        // recordsTotal = count
 
         return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
             data,
@@ -383,9 +362,13 @@ export class ItemPurchaseService {
 
     //status code 1 with emp code datatable api
     async statusCodeOneDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        const empCode = this.parseOptionalInt(options.filterData);
+        if (empCode === null) {
+            return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({ data: [], recordsTotal: 0 });
+        }
         var object = {}
         object['STATUS_CODE'] = 1
-        object['EMP_CODE'] = options.filterData
+        object['EMP_CODE'] = empCode
         const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
             relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
             take: options.limit,
@@ -403,9 +386,13 @@ export class ItemPurchaseService {
 
     //status code 0 with emp code datatable api
     async statusCodeZeroDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        const empCode = this.parseOptionalInt(options.filterData);
+        if (empCode === null) {
+            return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({ data: [], recordsTotal: 0 });
+        }
         var object = {}
         object['STATUS_CODE'] = 0
-        object['EMP_CODE'] = options.filterData
+        object['EMP_CODE'] = empCode
         const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
             relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
             take: options.limit,
@@ -427,7 +414,8 @@ export class ItemPurchaseService {
     // BALANCE_CHECK=off | warn (default) | enforce (HTTP 400)
     private async checkItemBalance(data: any) {
         const mode = process.env.BALANCE_CHECK || 'enforce';
-        if (mode === 'off' || !data || !data.TRAN_NO || !Array.isArray(data.TravelData)) return;
+        const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+        if (mode === 'off' || tranNo === null || !Array.isArray(data?.TravelData)) return;
         try {
             const now = new Date();
             const y = now.getFullYear();
@@ -435,11 +423,16 @@ export class ItemPurchaseService {
             const fy = fy0 + '-' + (fy0 + 1);
             const m = this.proposalRepository.manager;
             const asking = new Map<number, number>();
-            data.TravelData.forEach(t => asking.set(Number(t.ITEM_SUB_HEAD_CODE), (asking.get(Number(t.ITEM_SUB_HEAD_CODE)) || 0) + Number(t.ITEM_COST || 0)));
-            const requests = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: data.TRAN_NO } });
-            const actuals = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: data.TRAN_NO } });
+            data.TravelData.forEach(t => {
+                const subCode = this.parseOptionalInt(t?.ITEM_SUB_HEAD_CODE);
+                if (subCode !== null) {
+                    asking.set(subCode, (asking.get(subCode) || 0) + Number(t.ITEM_COST || 0));
+                }
+            });
+            const requests = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: tranNo } });
+            const actuals = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: tranNo } });
             for (const [sub, ask] of asking) {
-                const rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: data.TRAN_NO, ITEM_SUB_HEAD_CODE: sub, YEAR: fy } });
+                const rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: tranNo, ITEM_SUB_HEAD_CODE: sub, YEAR: fy } });
                 if (!rows.length) continue;
                 const sanctioned = Number(rows[rows.length - 1].ITEM_SANC_COST || 0);
                 let spent = 0;
@@ -448,7 +441,7 @@ export class ItemPurchaseService {
                     spent += act.length ? act.reduce((a, x) => a + Number(x.ITEM_COST || 0), 0) : Number(r.ITEM_COST || 0);
                 });
                 if (spent + ask > sanctioned) {
-                    new Logger('BalanceCheck').warn('TRAN_NO ' + data.TRAN_NO + ' sub-head ' + sub + ': request ' + ask + ' + spent ' + spent + ' > sanctioned ' + sanctioned);
+                    new Logger('BalanceCheck').warn('TRAN_NO ' + tranNo + ' sub-head ' + sub + ': request ' + ask + ' + spent ' + spent + ' > sanctioned ' + sanctioned);
                     if (mode === 'enforce') {
                         throw new BadRequestException('Your have reached your maximum balance limit, your available balance is Rs. ' + Math.max(sanctioned - spent, 0) + '.00');
                     }
@@ -462,35 +455,42 @@ export class ItemPurchaseService {
 
     async insert(data) {
         await this.checkItemBalance(data);
-        if (data && data.TRAN_NO) {
-            const proposal = await this.proposalRepository.findOne({ where: { TRAN_NO: data.TRAN_NO } });
-            assertProjectYearNotPassed(proposal);
+        const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+        if (tranNo === null) {
+            throw new BadRequestException('Valid TRAN_NO is required');
         }
+        const empCode = this.parseOptionalInt(data?.EMP_CODE);
+        const deptCode = this.parseOptionalInt(data?.DEPT_CODE);
+        const agencyCode = this.parseOptionalInt(data?.AGENCY_CODE);
+
+        const proposal = await this.proposalRepository.findOne({ where: { TRAN_NO: tranNo } });
+        assertProjectYearNotPassed(proposal);
 
         // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-        await Promise.all((data.TravelData).map(async (element) => {
+        await Promise.all((data.TravelData || []).map(async (element) => {
             let item = new REQUESTITEMPURCHASEPERMISSION()
-            item['TRAN_NO'] = data.TRAN_NO
+            item['TRAN_NO'] = tranNo
             item['ITEM_TYPE'] = element.ITEM_TYPE
-            item['ITEM_HEAD_CODE'] = element.ITEM_HEAD_CODE
+            item['ITEM_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_HEAD_CODE)
             item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
-            item['ITEM_SUB_HEAD_CODE'] = element.ITEM_SUB_HEAD_CODE
+            item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_SUB_HEAD_CODE)
             item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
-            item['ITEM_QTY'] = element.ITEM_QTY
+            item['ITEM_QTY'] = this.parseOptionalInt(element?.ITEM_QTY)
             item['ITEM_COST'] = element.ITEM_COST
             item['COMMENT'] = element.COMMENT
-            item['ITEM_SELECT_MODE_PURCHASE'] = element.ITEM_SELECT_MODE_PURCHASE
+            item['ITEM_SELECT_MODE_PURCHASE'] = this.parseOptionalInt(element?.ITEM_SELECT_MODE_PURCHASE)
             item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
             item['STATUS_CODE'] = 0
             item['CHANNEL_APPROVAL_ALLOCATION'] = 0
             item['HOD_APPROVAL'] = 0
             item['TECHNICALC_USER_CODE'] = 0
             item['USER_NAME'] = data.USER_NAME
-            item['EMP_CODE'] = data.EMP_CODE
+            item['EMP_CODE'] = empCode
             let itemPermission = await this.REQUESTITEMPURCHASEPERMISSIONRepository.insert(item)
             // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-            await Promise.all((element.Document).map(async (element) => {
-                for (const [key, value] of Object.entries(element)) {
+            await Promise.all((element.Document || []).map(async (docObj) => {
+                for (const [key, value] of Object.entries(docObj || {})) {
+                    if (!value) continue;
                     let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
                     let response: any = {};
                     if (!matches || matches.length !== 3) {
@@ -500,8 +500,8 @@ export class ItemPurchaseService {
                     if (!fs.existsSync('upload')) {
                         fs.mkdirSync('upload', { recursive: true });
                     }
-                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
-                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                    if (!fs.existsSync(`upload/${tranNo}`)) {
+                        fs.mkdirSync(`upload/${tranNo}`, { recursive: true });
                     }
 
                     response.type = matches[1];
@@ -512,46 +512,51 @@ export class ItemPurchaseService {
                     // base64 encoded data doesn't contain commas
                     let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
 
-                    const buffer = Buffer.from(matches[2]);
-                    const file_size = (buffer.length / 1e+6).toString();
                     const file_name = uniqueFileId();
-                    const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
+                    const file_path: string = `upload/${tranNo}/${file_name}.${mimeType[1]}`;
                     fs.writeFile(file_path, response.data, 'base64', function (err) {
                         if (err) throw err
                     })
 
                     let document = new REQUESTITEMPURCHASEPERMISSIONATTACH()
                     document['REQ_ITEM_CODE'] = itemPermission['identifiers'][0]['CODE']
-                    document['DOC_CODE'] = Number(key)
+                    document['DOC_CODE'] = this.parseOptionalInt(key)
                     document['ATTACH_PATH'] = file_path
                     document['STATUS_CODE'] = 0
                     document['USER_NAME'] = data.USER_NAME
 
-                    const doc = await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.insert(document)
+                    await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.insert(document)
                 }
             }));
         }));
 
-        var object = {}
-        object['EmpRoleID'] = 7
+        try {
+            if (deptCode !== null && agencyCode !== null) {
+                var object = {}
+                object['EmpRoleID'] = 7
 
-        let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
-            .leftJoinAndSelect('user.empRole', 'empRole')
-            .leftJoinAndSelect('user.employeeid', 'employeeid')
-            .where(object)
-            .andWhere("employeeid.DPT_CODE = :code", { code: data.DEPT_CODE })
-            .getOne()
+                let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                    .leftJoinAndSelect('user.empRole', 'empRole')
+                    .leftJoinAndSelect('user.employeeid', 'employeeid')
+                    .where(object)
+                    .andWhere("employeeid.DPT_CODE = :code", { code: deptCode })
+                    .getOne()
 
-        let funding = await this.MSTFUNDINGAGENCYRepository.findOne({ where: { CODE: data.AGENCY_CODE } })
-        let department = await this.MSTCOMMDEPARTMENTRepository.findOne({ where: { CODE: data.DEPT_CODE } })
-        const data1 = {
-            object: {
-                "projectName": data.PROJECT_NAME,
-                "fundingAgencyName": funding.NAME,
-                "piname": data.SHORT_NAME,
-                "deptName": department.NAME,
-            },
-        };
+                let funding = await this.MSTFUNDINGAGENCYRepository.findOne({ where: { CODE: agencyCode } })
+                let department = await this.MSTCOMMDEPARTMENTRepository.findOne({ where: { CODE: deptCode } })
+                const data1 = {
+                    object: {
+                        "projectName": data.PROJECT_NAME,
+                        "fundingAgencyName": funding?.NAME,
+                        "piname": data.SHORT_NAME,
+                        "deptName": department?.NAME,
+                    },
+                };
+            }
+        } catch (e) {
+            // notification data construction failure should not fail save
+        }
+        return { success: true, message: 'Item Purchase Permission submitted successfully' };
 
         // const filePathName = path.resolve(__dirname, './template/piemail.ejs');
         // const htmlString = fs.readFileSync(filePathName).toString();
@@ -565,71 +570,73 @@ export class ItemPurchaseService {
     }
 
     async update(data) {
-        // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-        await Promise.all((data.TravelData).map(async (element) => {
-            let item = new REQUESTITEMPURCHASEPERMISSION()
-            item['TRAN_NO'] = data.TRAN_NO
-            item['CODE'] = element.CODE
-            item['ITEM_TYPE'] = element.ITEM_TYPE
-            item['ITEM_HEAD_CODE'] = element.ITEM_HEAD_CODE
-            item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
-            item['ITEM_SUB_HEAD_CODE'] = element.ITEM_SUB_HEAD_CODE
-            item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
-            item['ITEM_QTY'] = element.ITEM_QTY
-            item['COMMENT'] = element.COMMENT
-            item['ITEM_COST'] = element.ITEM_COST
-            item['ITEM_SELECT_MODE_PURCHASE'] = element.ITEM_SELECT_MODE_PURCHASE
-            item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
-            item['STATUS_CODE'] = 0
-            item['CHANNEL_APPROVAL_ALLOCATION'] = 0
-            item['HOD_APPROVAL'] = 0
-            item['TECHNICALC_USER_CODE'] = 0
+        const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+        if (Array.isArray(data.TravelData)) {
+            await Promise.all((data.TravelData).map(async (element) => {
+                let item = new REQUESTITEMPURCHASEPERMISSION()
+                if (tranNo !== null) {
+                    item['TRAN_NO'] = tranNo
+                }
+                const elemCode = this.parseOptionalInt(element?.CODE);
+                if (elemCode !== null) {
+                    item['CODE'] = elemCode
+                }
+                item['ITEM_TYPE'] = element.ITEM_TYPE
+                item['ITEM_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_HEAD_CODE)
+                item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
+                item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_SUB_HEAD_CODE)
+                item['ITEM_SUB_HEAD_NAME'] = element.ITEM_SUB_HEAD_NAME
+                item['ITEM_QTY'] = this.parseOptionalInt(element?.ITEM_QTY)
+                item['COMMENT'] = element.COMMENT
+                item['ITEM_COST'] = element.ITEM_COST
+                item['ITEM_SELECT_MODE_PURCHASE'] = this.parseOptionalInt(element?.ITEM_SELECT_MODE_PURCHASE)
+                item['ITEM_SELECT_MODE_PURCHASE_NAME'] = element.ITEM_SELECT_MODE_PURCHASE_NAME
+                item['STATUS_CODE'] = 0
+                item['CHANNEL_APPROVAL_ALLOCATION'] = 0
+                item['HOD_APPROVAL'] = 0
+                item['TECHNICALC_USER_CODE'] = 0
 
+                let itemPermission = await this.REQUESTITEMPURCHASEPERMISSIONRepository.save(item)
+                const reqItemCode = this.parseOptionalInt(itemPermission.CODE ?? element.CODE);
+                if (Array.isArray(element.Document) && element.Document.length != 0) {
+                    await Promise.all((element.Document).map(async (docElement) => {
+                        for (const [key, value] of Object.entries(docElement || {})) {
+                            if (!value) continue;
+                            let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+                            let response: any = {};
+                            if (!matches || matches.length !== 3) {
+                                return null;
+                            }
 
-            let itemPermission = await this.REQUESTITEMPURCHASEPERMISSIONRepository.save(item)
-            // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-            await Promise.all((element.Document).map(async (element) => {
-                for (const [key, value] of Object.entries(element)) {
-                    let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
-                    let response: any = {};
-                    if (!matches || matches.length !== 3) {
-                        return null;
-                    }
+                            if (!fs.existsSync('upload')) {
+                                fs.mkdirSync('upload', { recursive: true });
+                            }
+                            if (!fs.existsSync(`upload/${tranNo}`)) {
+                                fs.mkdirSync(`upload/${tranNo}`, { recursive: true });
+                            }
 
-                    if (!fs.existsSync('upload')) {
-                        fs.mkdirSync('upload', { recursive: true });
-                    }
-                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
-                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
-                    }
+                            response.type = matches[1];
 
-                    response.type = matches[1];
+                            response.data = Buffer.from(matches[2], 'base64');
+                            let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
 
-                    response.data = Buffer.from(matches[2], 'base64');
-                    // const ext = mime.extension(response.type);
+                            const file_name = uniqueFileId();
+                            const file_path: string = `upload/${tranNo}/${file_name}.${mimeType[1]}`;
+                            await fs.promises.writeFile(file_path, response.data);
 
-                    // base64 encoded data doesn't contain commas
-                    let mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split("/");
+                            let document = new REQUESTITEMPURCHASEPERMISSIONATTACH()
+                            document['REQ_ITEM_CODE'] = reqItemCode
+                            document['DOC_CODE'] = this.parseOptionalInt(key)
+                            document['ATTACH_PATH'] = file_path
+                            document['STATUS_CODE'] = 0
+                            document['USER_NAME'] = data.USER_NAME
 
-                    const buffer = Buffer.from(matches[2]);
-                    const file_size = (buffer.length / 1e+6).toString();
-                    const file_name = uniqueFileId();
-                    const file_path: string = `upload/${data.TRAN_NO}/${file_name}.${mimeType[1]}`;
-                    fs.writeFile(file_path, response.data, 'base64', function (err) {
-                        if (err) throw err
-                    })
-
-                    let document = new REQUESTITEMPURCHASEPERMISSIONATTACH()
-                    document['REQ_ITEM_CODE'] = itemPermission['identifiers'][0]['CODE']
-                    document['DOC_CODE'] = Number(key)
-                    document['ATTACH_PATH'] = file_path
-                    document['STATUS_CODE'] = 0
-                    document['USER_NAME'] = data.USER_NAME
-
-                    const doc = await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.save(document)
+                            await this.REQUESTITEMPURCHASEPERMISSIONATTACHRepository.save(document)
+                        }
+                    }));
                 }
             }));
-        }));
+        }
     }
 
     //update technical item
@@ -675,41 +682,65 @@ export class ItemPurchaseService {
     }
     //update Hod item
     async updateItemHod(data) {
+        const itemCode = this.parseOptionalInt(data.CODE);
+        let itemRecord: REQUESTITEMPURCHASEPERMISSION | null = null;
+        if (itemCode !== null) {
+            itemRecord = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findOne({
+                where: { CODE: itemCode }
+            });
+        }
 
-        let date = new Date()
-        var object = {}
-        object['EmpRoleID'] = 6
+        const tranNo = this.parseOptionalInt(data.TRAN_NO || itemRecord?.TRAN_NO);
+        let userdata1 = null;
+        if (tranNo !== null) {
+            userdata1 = await this.proposalRepository.findOne({
+                relations: ['emp', 'department', 'funAjency'],
+                where: {
+                    TRAN_NO: tranNo
+                }
+            });
+        }
 
-        let userdata1 = await this.proposalRepository.findOne({
-            relations: ['emp', 'department', 'funAjency'],
-            where: {
-                TRAN_NO: data.TRAN_NO
-            }
-        })
+        const agencyCode = data.AGENCY_CODE || userdata1?.AGENCY_CODE;
+        let userdata = null;
+        if (agencyCode) {
+            userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
+                .leftJoinAndSelect('user.empRole', 'empRole')
+                .leftJoinAndSelect('user.employeeid', 'employeeid')
+                .leftJoinAndSelect('employeeid.table', 'table')
+                .where({ EmpRoleID: 6 })
+                .andWhere("table.CODE = :code", { code: agencyCode })
+                .getOne();
+        }
 
-        let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
-            .leftJoinAndSelect('user.empRole', 'empRole')
-            .leftJoinAndSelect('user.employeeid', 'employeeid')
-            .leftJoinAndSelect('employeeid.table', 'table')
-            .where(object)
-            .andWhere("table.CODE = :code", { code: data.AGENCY_CODE })
-            .getOne()
+        let item = new REQUESTITEMPURCHASEPERMISSION();
+        item['HOD_COMMENT'] = data.HOD_COMMENT;
+        item['HOD_APPROVAL'] = data.HOD_APPROVAL;
+        item['HOD_APPROVAL_DATE'] = data.HOD_APPROVAL_DATE || new Date();
+        item['CHANNEL_APPROVAL_ALLOCATION'] = 0;
+        const tableEmp = data.DEPARTMENT_ALLOCATED_TABLE || userdata?.employeeid?.['EMP_CODE'];
+        if (tableEmp) {
+            item['DEPARTMENT_ALLOCATED_TABLE'] = tableEmp;
+        }
+        if (Number(data.HOD_APPROVAL) === 2) {
+            item['STATUS_CODE'] = 2;
+        } else {
+            item['STATUS_CODE'] = 0;
+        }
+        if (itemCode !== null) {
+            await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ CODE: itemCode }, item);
+        }
 
-        let item = new REQUESTITEMPURCHASEPERMISSION()
-        item['HOD_COMMENT'] = data.HOD_COMMENT
-        item['HOD_APPROVAL'] = data.HOD_APPROVAL
-        item['HOD_APPROVAL_DATE'] = data.HOD_APPROVAL_DATE
-        item['CHANNEL_APPROVAL_ALLOCATION'] = 0
-        let updateData = await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ CODE: data.CODE }, item)
-
-        const data1 = {
-            object: {
-                "projectName": userdata1.PROJECT_NAME,
-                "fundingAgencyName": userdata1.funAjency['NAME'],
-                "piname": userdata1.SHORT_NAME,
-                "deptName": userdata1.department['NAME'],
-            },
-        };
+        if (userdata1) {
+            const data1 = {
+                object: {
+                    "projectName": userdata1.PROJECT_NAME || '',
+                    "fundingAgencyName": userdata1.funAjency ? userdata1.funAjency['NAME'] : '',
+                    "piname": userdata1.SHORT_NAME || '',
+                    "deptName": userdata1.department ? userdata1.department['NAME'] : '',
+                },
+            };
+        }
 
         if (data.HOD_APPROVAL == 1) {
 
@@ -763,23 +794,43 @@ export class ItemPurchaseService {
         item['TABLE_NAME'] = data.TABLE_NAME
         item['CHANNEL_APPROVAL_ALLOCATION_DATE'] = date
         item['USER_CODE'] = data.USER_CODE
+        if (data.CHANNEL_APPROVAL_ALLOCATION == 2) {
+            item['HOD_APPROVAL'] = 0
+            item['STATUS_CODE'] = 0
+            item['HOD_COMMENT'] = ''
+        } else {
+            item['STATUS_CODE'] = 0
+        }
         let updateData = await this.REQUESTITEMPURCHASEPERMISSIONRepository.update({ CODE: data.CODE }, item)
 
-        let proposal = await this.proposalRepository.findOne({
-            relations: ['emp', 'department', 'funAjency'],
-            where: {
-                TRAN_NO: data.TRAN_NO
-            }
-        })
+        const itemCode = this.parseOptionalInt(data.CODE);
+        let itemRecord: REQUESTITEMPURCHASEPERMISSION | null = null;
+        if (itemCode !== null) {
+            itemRecord = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findOne({
+                where: { CODE: itemCode }
+            });
+        }
+        const tranNo = this.parseOptionalInt(data.TRAN_NO || itemRecord?.TRAN_NO);
+        let proposal = null;
+        if (tranNo !== null) {
+            proposal = await this.proposalRepository.findOne({
+                relations: ['emp', 'department', 'funAjency'],
+                where: {
+                    TRAN_NO: tranNo
+                }
+            });
+        }
 
-        const data1 = {
-            object: {
-                "projectName": proposal.PROJECT_NAME,
-                "fundingAgencyName": proposal.funAjency['NAME'],
-                "piname": proposal.SHORT_NAME,
-                "deptName": proposal.department['NAME'],
-            },
-        };
+        if (proposal) {
+            const data1 = {
+                object: {
+                    "projectName": proposal.PROJECT_NAME || '',
+                    "fundingAgencyName": proposal.funAjency ? proposal.funAjency['NAME'] : '',
+                    "piname": proposal.SHORT_NAME || '',
+                    "deptName": proposal.department ? proposal.department['NAME'] : '',
+                },
+            };
+        }
 
         if (data.CHANNEL_APPROVAL_ALLOCATION == 1) {
 
@@ -869,6 +920,15 @@ export class ItemPurchaseService {
             item['USER_NAME'] = data.USER_NAME
             const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
 
+            const isFinalApprovalAt9 = Number(data.APPROVED_LAST_PRIORITY) === 9;
+            await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                .update(REQUESTITEMPURCHASEPERMISSION)
+                .set({
+                    STATUS_CODE: isFinalApprovalAt9 ? 1 : 0
+                })
+                .where("CODE = :CODE", { CODE: data.CODE })
+                .execute();
+
             var object = {}
 
             let userdata = await this.MSTEMPROLEDEFINERepository.createQueryBuilder('user')
@@ -893,7 +953,8 @@ export class ItemPurchaseService {
                 }
             })
 
-            if (addData.APPROVED_LAST_PRIORITY == data.Priority) {
+            const isFinalApproval = (addData && addData.APPROVED_LAST_PRIORITY == data.Priority) || data.Priority == 13 || (!addData && data.Priority >= 10);
+            if (isFinalApproval) {
                 let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
                     .update(REQUESTITEMPURCHASEPERMISSION)
                     .set({
@@ -992,6 +1053,14 @@ export class ItemPurchaseService {
                 }
 
             } else {
+                await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                    .update(REQUESTITEMPURCHASEPERMISSION)
+                    .set({
+                        STATUS_CODE: 0
+                    })
+                    .where("CODE = :CODE", { CODE: data.CODE })
+                    .execute();
+
                 let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
                 item['TRAN_NO'] = data.TRAN_NO
                 item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
@@ -1127,68 +1196,52 @@ export class ItemPurchaseService {
                 ROLE_ID: MoreThan(data.role)
             }
         })
-        if (result.length != 0) {
-            if (data.role == 9) {
-                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
-                item['TRAN_NO'] = data.TRAN_NO
-                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
-                item['EMP_CODE'] = data.EMP_CODE
-                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
-                item['EMP_NAME'] = data.EMP_NAME
-                item['DATE'] = data.DATE
-                item['Priority'] = data.Priority
-                item['STATUS_CODE'] = 2
-                item['USER_NAME'] = data.USER_NAME
-                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
-                let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
-                    .update(REQUESTITEMPURCHASEPERMISSION)
-                    .set({
-                        STATUS_CODE: 2
-                    })
-                    .where("CODE = :CODE", { CODE: data.CODE })
-                    .execute();
-            } else {
-                let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
-                item['TRAN_NO'] = data.TRAN_NO
-                item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
-                item['EMP_CODE'] = data.EMP_CODE
-                item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
-                item['EMP_NAME'] = data.EMP_NAME
-                item['DATE'] = data.DATE
-                item['Priority'] = data.Priority
-                item['STATUS_CODE'] = 2
-                item['USER_NAME'] = data.USER_NAME
-                const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
-            }
+        const isPriority9 = Number(data.Priority) === 9 || Number(data.role) === 9;
+        let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
+        item['TRAN_NO'] = data.TRAN_NO
+        item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
+        item['EMP_CODE'] = data.EMP_CODE
+        item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
+        item['EMP_NAME'] = data.EMP_NAME
+        item['DATE'] = data.DATE
+        item['Priority'] = data.Priority
+        item['STATUS_CODE'] = 2
+        item['USER_NAME'] = data.USER_NAME
+        item['CHANN_COMMENT'] = data.CHANN_COMMENT
+        await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
 
+        if (isPriority9) {
+            await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+                .update(REQUESTITEMPURCHASEPERMISSION)
+                .set({
+                    STATUS_CODE: 2,
+                    CHANNEL_APPROVAL_ALLOCATION: 2,
+                    CHANNEL_APPROVAL_ALLOCATION_DATE: new Date()
+                })
+                .where("CODE = :CODE", { CODE: data.CODE })
+                .execute();
         } else {
-            let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
+            await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
                 .update(REQUESTITEMPURCHASEPERMISSION)
                 .set({
                     STATUS_CODE: 2
                 })
                 .where("CODE = :CODE", { CODE: data.CODE })
                 .execute();
-            let item = new TRNITEMPURCHASEPERMISSIONCHANNEL()
-            item['TRAN_NO'] = data.TRAN_NO
-            item['ITEM_PURCHASE_PERMISSION_ID'] = data.CODE
-            item['EMP_CODE'] = data.EMP_CODE
-            item['EMP_ROLE_NAME'] = data.EMP_ROLE_NAME
-            item['EMP_NAME'] = data.EMP_NAME
-            item['DATE'] = data.DATE
-            item['Priority'] = data.Priority
-            item['STATUS_CODE'] = 2
-            item['USER_NAME'] = data.USER_NAME
-            const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
         }
         return data;
     }
 
     async getDataByTranNo(TRAN_NO) {
-        let obj = {}
-        obj['TRAN_NO'] = Number(TRAN_NO)
-        let data = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: obj, relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'], })
-        return data
+        const tranNo = this.parseOptionalInt(TRAN_NO);
+        if (tranNo === null) {
+            return [];
+        }
+        let data = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({
+            where: { TRAN_NO: tranNo },
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+        });
+        return data;
     }
 
 
@@ -1273,29 +1326,43 @@ export class ItemPurchaseService {
 
 
     async insertItemPurchase(data) {
+        const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+        if (tranNo === null) {
+            throw new BadRequestException('Valid TRAN_NO is required');
+        }
         // NEW (duplicate guard): the same actual purchase (same project, permission, cost, quantity and comment) was accepted twice
         // when the button was pressed twice / the request was repeated. A different purchase under the same permission is still allowed.
         for (const el of (data.TravelData || [])) {
-            const same = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: Number(data.TRAN_NO), ITEM_PURCHASE_PERMISSION_ID: el.CODE, ITEM_COST: el.ITEM_COST, ITEM_QTY: el.ITEM_QTY, COMMENT: el.COMMENT } as any });
+            const whereClause: any = {
+                TRAN_NO: tranNo,
+                ITEM_PURCHASE_PERMISSION_ID: this.parseOptionalInt(el?.CODE),
+                ITEM_COST: el?.ITEM_COST,
+                COMMENT: el?.COMMENT
+            };
+            const elQty = this.parseOptionalInt(el?.ITEM_QTY);
+            if (elQty !== null) {
+                whereClause.ITEM_QTY = elQty;
+            }
+            const same = await this.ASACTUALITEMPURCHASERepository.find({ where: whereClause });
             if (same.length) {
                 throw new BadRequestException('This actual purchase is already entered (same permission, quantity, cost and comment). Please check the list before entering it again.');
             }
         }
 
-    for (const travel of data.TravelData) {
+    for (const travel of (data.TravelData || [])) {
 
         const item = new ASACTUALITEMPURCHASE();
 
-        item['TRAN_NO'] = Number(data.TRAN_NO);
-        item['ITEM_PURCHASE_PERMISSION_ID'] = travel.CODE;
+        item['TRAN_NO'] = tranNo;
+        item['ITEM_PURCHASE_PERMISSION_ID'] = this.parseOptionalInt(travel?.CODE);
         item['ITEM_TYPE'] = travel.ITEM_TYPE;
-        item['ITEM_HEAD_CODE'] = travel.ITEM_HEAD_CODE;
+        item['ITEM_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_HEAD_CODE);
         item['ITEM_HEAD_NAME'] = travel.ITEM_HEAD_NAME;
-        item['ITEM_SUB_HEAD_CODE'] = travel.ITEM_SUB_HEAD_CODE;
+        item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_SUB_HEAD_CODE);
         item['ITEM_SUB_HEAD_NAME'] = travel.ITEM_SUB_HEAD_NAME;
-        item['ITEM_SELECT_MODE_PURCHASE'] = travel.ITEM_SELECT_MODE_PURCHASE;
+        item['ITEM_SELECT_MODE_PURCHASE'] = this.parseOptionalInt(travel?.ITEM_SELECT_MODE_PURCHASE);
         item['ITEM_SELECT_MODE_PURCHASE_NAME'] = travel.ITEM_SELECT_MODE_PURCHASE_NAME;
-        item['ITEM_QTY'] = travel.ITEM_QTY;
+        item['ITEM_QTY'] = this.parseOptionalInt(travel?.ITEM_QTY);
         item['ITEM_COST'] = travel.ITEM_COST;
         item['COMMENT'] = travel.COMMENT;
         item['STATUS_CODE'] = 0;
@@ -1307,9 +1374,8 @@ export class ItemPurchaseService {
 
             for (const docElement of travel.Document) {
 
-                // console.log("Inside Document Loop");
-
-                for (const [key, value] of Object.entries(docElement)) {
+                for (const [key, value] of Object.entries(docElement || {})) {
+                    if (!value) continue;
 
                     const matches = value.toString().match(/^data:(.+);base64,(.+)$/);
 
@@ -1321,8 +1387,8 @@ export class ItemPurchaseService {
                         fs.mkdirSync('upload', { recursive: true });
                     }
 
-                    if (!fs.existsSync(`upload/${data.TRAN_NO}`)) {
-                        fs.mkdirSync(`upload/${data.TRAN_NO}`, { recursive: true });
+                    if (!fs.existsSync(`upload/${tranNo}`)) {
+                        fs.mkdirSync(`upload/${tranNo}`, { recursive: true });
                     }
 
                     const response: any = {};
@@ -1335,7 +1401,7 @@ export class ItemPurchaseService {
                         .split('/');
 
                     const fileName = uniqueFileId();
-                    const filePath = `upload/${data.TRAN_NO}/${fileName}.${mimeType[1]}`;
+                    const filePath = `upload/${tranNo}/${fileName}.${mimeType[1]}`;
 
                     try {
 
@@ -1344,19 +1410,15 @@ export class ItemPurchaseService {
                             response.data
                         );
 
-                        // console.log("FILE SAVED SUCCESSFULLY");
-                        // console.log(filePath);
-
                     } catch (err) {
 
-                        // console.log("FILE SAVE ERROR", err);
                         continue;
                     }
 
                     const document = new ASACTUALITEMPURCHASEATTACH();
 
-                    document['TRAN_NO'] = Number(data.TRAN_NO);
-                    document['DOC_CODE'] = Number(key);
+                    document['TRAN_NO'] = tranNo;
+                    document['DOC_CODE'] = this.parseOptionalInt(key);
                     document['ATTACH_PATH'] = filePath;
                     document['STATUS_CODE'] = 0;
                     document['USER_NAME'] = data.USER_NAME;
@@ -1449,6 +1511,10 @@ export class ItemPurchaseService {
 
 
     async getItemdata(TRAN_NO) {
+        const code = this.parseOptionalInt(TRAN_NO);
+        if (code === null) {
+            return [];
+        }
         let data = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
             .leftJoinAndSelect("item.itemTran", "itemTran")
             .leftJoinAndSelect("item.itemAttachTran", "itemAttachTran")
@@ -1457,7 +1523,7 @@ export class ItemPurchaseService {
             .innerJoinAndSelect("itemTran.department", "department")
             .innerJoinAndSelect("itemTran.scheme", "scheme")
             .innerJoinAndSelect("itemTran.funAjency", "funAjency")
-            .where({ 'CODE': TRAN_NO })
+            .where({ 'CODE': code })
             .getMany()
 
         return data;
@@ -1465,23 +1531,39 @@ export class ItemPurchaseService {
     }
 
     async getChannelApproveData(ITEM_PURCHASE_PERMISSION_ID) {
-        let data = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.find({ where: { ITEM_PURCHASE_PERMISSION_ID: ITEM_PURCHASE_PERMISSION_ID } });
+        const id = this.parseOptionalInt(ITEM_PURCHASE_PERMISSION_ID);
+        if (id === null) {
+            return [];
+        }
+        let data = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.find({ where: { ITEM_PURCHASE_PERMISSION_ID: id } });
         return data
     }
 
     async edit(TRAN_NO): Promise<REQUESTITEMPURCHASEPERMISSION[]> {
-        return await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: TRAN_NO });
+        const tranNo = this.parseOptionalInt(TRAN_NO?.TRAN_NO ?? TRAN_NO);
+        if (tranNo === null) {
+            return [];
+        }
+        return await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: tranNo } });
     }
 
     async editasactual(TRAN_NO): Promise<ASACTUALITEMPURCHASE[]> {
-        return await this.ASACTUALITEMPURCHASERepository.find({ where: TRAN_NO });
+        const tranNo = this.parseOptionalInt(TRAN_NO?.TRAN_NO ?? TRAN_NO);
+        if (tranNo === null) {
+            return [];
+        }
+        return await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: tranNo } });
     }
 
     //status code 0 with emp code datatable api
     async statusCodetwoDataEmpCode(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
+        const empCode = this.parseOptionalInt(options.filterData);
+        if (empCode === null) {
+            return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({ data: [], recordsTotal: 0 });
+        }
         var object = {}
         object['STATUS_CODE'] = 0
-        object['EMP_CODE'] = options.filterData
+        object['EMP_CODE'] = empCode
         object['HOD_APPROVAL'] = 2
         const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
             relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],

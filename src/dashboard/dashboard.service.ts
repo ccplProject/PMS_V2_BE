@@ -46,41 +46,57 @@ export class DashboardService {
         @InjectRepository(TRNPMSPROPOSALCHANNEL) private readonly TRNPMSPROPOSALCHANNELRepository: Repository<TRNPMSPROPOSALCHANNEL>,
     ) { }
 
+    private parseOptionalInt(val: any): number | null {
+        if (val === undefined || val === null) return null;
+        const trimmed = String(val).trim();
+        if (trimmed === '') return null;
+        const n = Number(trimmed);
+        return Number.isFinite(n) ? n : null;
+    }
+
     //total projects for user and PI/HOD
     async totalProjectEmp(data) {
+        const empCode = this.parseOptionalInt(data?.value);
+        if (empCode === null) {
+            return {
+                total: 0, pending: 0, rejHod: 0, rejected: 0, approve: 0,
+                pendingTravel: 0, rejectHodTravel: 0, approveTravel: 0,
+                pendingequipment: 0, rejectHodequipment: 0, approveequipment: 0
+            };
+        }
 
         let total = 0
-        total = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: data.value } })
+        total = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode } })
 
         let pending = 0
-        pending = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 0 } })
+        pending = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 0 } })
 
         let rejHod = 0
-        rejHod = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: data.value, HOD_APPROVAL: 2 } })
+        rejHod = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode, HOD_APPROVAL: 2 } })
 
         let rejected = 0
-        rejected = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 2 } })
+        rejected = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 2 } })
 
         let approve = 0
-        approve = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 1 } })
+        approve = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 1 } })
 
         let pendingTravel = 0
-        pendingTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 0 } })
+        pendingTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 0 } })
 
         let rejectHodTravel = 0
-        rejectHodTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: data.value, HOD_APPROVAL: 2 } })
+        rejectHodTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, HOD_APPROVAL: 2 } })
 
         let approveTravel = 0
-        approveTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 1 } })
+        approveTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 1 } })
 
         let pendingequipment = 0
-        pendingequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 0 } })
+        pendingequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 0 } })
 
         let rejectHodequipment = 0
-        rejectHodequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: data.value, HOD_APPROVAL: 2 } })
+        rejectHodequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: empCode, HOD_APPROVAL: 2 } })
 
         let approveequipment = 0
-        approveequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: data.value, STATUS_CODE: 1 } })
+        approveequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 1 } })
 
 
         return {
@@ -89,169 +105,107 @@ export class DashboardService {
     }
 
     async totalProjectHOD(data) {
+        const deptCode = this.parseOptionalInt(data?.value);
+        const matchesDept = (val: any) =>
+            val != null && deptCode !== null && Number(val) === deptCode;
 
-        let total = 0
-        total = await this.TRNPMSPROPOSALRepository.count({ where: { DEPT_CODE: data.value } })
+        const deptProposals = deptCode !== null ? await this.TRNPMSPROPOSALRepository.find({
+            where: { DEPT_CODE: deptCode },
+            select: ['TRAN_NO', 'HOD_APPROVAL', 'CHANNEL_APPROVAL_ALLOCATION', 'FUNDING_AGENCY_STATUS', 'STATUS_CODE']
+        }) : [];
 
-        let pending = 0
-        pending = await this.TRNPMSPROPOSALRepository.count({ where: { DEPT_CODE: data.value, HOD_APPROVAL: 0 } })
+        // Proposal is rejected if rejected at any stage (HOD, Clerk/Table, Channel, or Funding Agency).
+        const isRejectedProposal = (p: any) =>
+            p.STATUS_CODE == 2 ||
+            p.HOD_APPROVAL == 2 ||
+            p.CHANNEL_APPROVAL_ALLOCATION == 2 ||
+            p.FUNDING_AGENCY_STATUS == 2;
 
-        let rejClerk = 0
-        rejClerk = await this.TRNPMSPROPOSALRepository.count({ where: { DEPT_CODE: data.value, CHANNEL_APPROVAL_ALLOCATION: 2 } })
+        const total = deptProposals.length;
+        const rejHod = deptProposals.filter(p => p.HOD_APPROVAL == 2).length;
+        const rejClerk = deptProposals.filter(p => p.CHANNEL_APPROVAL_ALLOCATION == 2).length;
+        const rejected = deptProposals.filter(isRejectedProposal).length;
+        const pending = deptProposals.filter(p => !isRejectedProposal(p) && p.HOD_APPROVAL == 0 && p.STATUS_CODE == 0).length;
+        const approve = deptProposals.filter(p => !isRejectedProposal(p) && (p.HOD_APPROVAL == 1 || p.STATUS_CODE == 1)).length;
 
-        let rejected = 0
-        rejected = await this.TRNPMSPROPOSALRepository.count({ where: { DEPT_CODE: data.value, STATUS_CODE: 2 } })
+        const isRejectedReq = (r: any) =>
+            r.STATUS_CODE == 2 ||
+            r.HOD_APPROVAL == 2 ||
+            r.CHANNEL_APPROVAL_ALLOCATION == 2;
 
-        let approve = 0
-        approve = await this.TRNPMSPROPOSALRepository.count({ where: { DEPT_CODE: data.value, STATUS_CODE: 1 } })
-
-        let pendingTravel = 0
-        var object = {}
-        object['STATUS_CODE'] = 0
-        object['HOD_APPROVAL'] = 0
-        let tempdata = await this.TRAVELPLANAMERepository.find({
+        const allTravel = await this.TRAVELPLANAMERepository.find({
             relations: ['travelNameTran'],
-            where: object,
             order: { CODE: 'DESC' }
         });
+        const deptTravel = allTravel.filter(t => matchesDept(t?.travelNameTran?.['DEPT_CODE']));
+        const pendingTravel = deptTravel.filter(t => !isRejectedReq(t) && t.HOD_APPROVAL == 0 && t.STATUS_CODE == 0).length;
+        const rejectHodTravel = deptTravel.filter(t => t.HOD_APPROVAL == 2).length;
+        const rejectClerkTravel = deptTravel.filter(t => t.CHANNEL_APPROVAL_ALLOCATION == 2).length;
+        const rejectedTravel = deptTravel.filter(isRejectedReq).length;
+        const approveTravel = deptTravel.filter(t => !isRejectedReq(t) && t.STATUS_CODE == 1).length;
 
-        let count = 0
-        if (tempdata.length != 0) {
-            for (let i = 0; i <= tempdata.length - 1; i++) {
-                if (data.value == tempdata[i].travelNameTran['DEPT_CODE']) {
-                    count++
-                }
-            }
-            pendingTravel = count
-        }
-
-        let rejectClerkTravel = 0
-        var object = {}
-        object['STATUS_CODE'] = 0
-        object['CHANNEL_APPROVAL_ALLOCATION'] = 2
-        let tempdatareh = await this.TRAVELPLANAMERepository.find({
-            relations: ['travelNameTran'],
-            where: object,
-            order: { CODE: 'DESC' }
-        });
-
-        let countre = 0
-        if (tempdatareh.length != 0) {
-            for (let i = 0; i <= tempdatareh.length - 1; i++) {
-                if (data.value == tempdatareh[i].travelNameTran['DEPT_CODE']) {
-                    countre++
-                }
-            }
-            rejectClerkTravel = countre
-        }
-
-        let approveTravel = 0
-        var object = {}
-        object['STATUS_CODE'] = 1
-        let tempapp = await this.TRAVELPLANAMERepository.find({
-            relations: ['travelNameTran'],
-            where: object,
-            order: { CODE: 'DESC' }
-        });
-
-        let countapp = 0
-        if (tempapp.length != 0) {
-            for (let i = 0; i <= tempapp.length - 1; i++) {
-                if (data.value == tempapp[i].travelNameTran['DEPT_CODE']) {
-                    countapp++
-                }
-            }
-            approveTravel = countapp
-        }
-
-        let pendingequipment = 0
-        var object = {}
-        object['HOD_APPROVAL'] = 1
-        object['STATUS_CODE'] = 0
-        let tempeqpe = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({
+        const allEquip = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({
             relations: ['itemTran', 'itemTran.department'],
-            where: object,
             order: { CODE: 'DESC' }
         });
-        let counteqpec = 0
-        if (tempeqpe.length != 0) {
-            for (let i = 0; i <= tempeqpe.length - 1; i++) {
-                if (data.value == tempeqpe[i]['itemTran']['department']['CODE']) {
-                    counteqpec++
-                }
-            }
-            pendingequipment = counteqpec
-        }
-
-
-        let rejectClerkequipment = 0
-        var object = {}
-        object['CHANNEL_APPROVAL_ALLOCATION'] = 2
-        object['STATUS_CODE'] = 0
-        let tempeqrehod = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({
-            relations: ['itemTran', 'itemTran.department'],
-            where: object,
-            order: { CODE: 'DESC' }
-        });
-        let counteqpe = 0
-        if (tempeqpe.length != 0) {
-            for (let i = 0; i <= tempeqrehod.length - 1; i++) {
-                if (data.value == tempeqrehod[i]['itemTran']['department']['CODE']) {
-                    counteqpe++
-                }
-            }
-            rejectClerkequipment = counteqpe
-        }
-
-
-        let approveequipment = 0
-        var object = {}
-        object['STATUS_CODE'] = 1
-        let tempeqapp = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({
-            relations: ['itemTran', 'itemTran.department'],
-            where: object,
-            order: { CODE: 'DESC' }
-        });
-        let counteqapp = 0
-        if (tempeqpe.length != 0) {
-            for (let i = 0; i <= tempeqapp.length - 1; i++) {
-                if (data.value == tempeqapp[i]['itemTran']['department']['CODE']) {
-                    counteqapp++
-                }
-            }
-            approveequipment = counteqapp
-        }
+        const deptEquip = allEquip.filter(e =>
+            matchesDept(e?.['itemTran']?.['DEPT_CODE'] ?? e?.['itemTran']?.['department']?.['CODE'])
+        );
+        const pendingequipment = deptEquip.filter(e => !isRejectedReq(e) && e.HOD_APPROVAL == 0 && e.STATUS_CODE == 0).length;
+        const rejectHodequipment = deptEquip.filter(e => e.HOD_APPROVAL == 2).length;
+        const rejectClerkequipment = deptEquip.filter(e => e.CHANNEL_APPROVAL_ALLOCATION == 2).length;
+        const rejectedequipment = deptEquip.filter(isRejectedReq).length;
+        const approveequipment = deptEquip.filter(e => !isRejectedReq(e) && e.STATUS_CODE == 1).length;
 
         return {
-            total, pending, rejClerk, rejected, approve, pendingTravel, rejectClerkTravel, approveTravel, pendingequipment, rejectClerkequipment, approveequipment
-        }
+            total,
+            pending,
+            rejHod,
+            rejClerk,
+            rejected,
+            approve,
+            pendingTravel,
+            rejectHodTravel,
+            rejectClerkTravel,
+            rejectedTravel,
+            approveTravel,
+            pendingequipment,
+            rejectHodequipment,
+            rejectClerkequipment,
+            rejectedequipment,
+            approveequipment
+        };
     }
 
     async totalProjectTable(data) {
-        const tblVal = Number(data.value) || data.value;
+        const tblVal = this.parseOptionalInt(data?.value);
+        if (tblVal === null) {
+            return {
+                total: 0, pending: 0, rejSup: 0, rejClerk: 0, rejFromSup: 0, rejected: 0, approve: 0,
+                pendingTravel: 0, rejectSupTravel: 0, approveTravel: 0,
+                pendingequipment: 0, rejectSupequipment: 0, approveequipment: 0
+            };
+        }
 
-        // Pending proposals for Clerk: HOD approved (1), pending at table (0), inprocess (0)
-        let pending = await this.TRNPMSPROPOSALRepository.count({
-            where: [
-                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 },
-                { DEPARTMENT_ALLOCATED_TABLE: String(data.value) as any, HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 }
-            ]
+        // Pending proposals for Clerk: HOD approved (1), pending at table (0) OR returned back by Superintendent (CHANNEL_APPROVAL_ALLOCATION=2, STATUS_CODE=2)
+        let pendingFresh = await this.TRNPMSPROPOSALRepository.count({
+            where: { DEPARTMENT_ALLOCATED_TABLE: tblVal, HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 }
         });
+
+        let rejFromSup = await this.TRNPMSPROPOSALRepository.count({
+            where: { DEPARTMENT_ALLOCATED_TABLE: tblVal, HOD_APPROVAL: 1, CHANNEL_APPROVAL_ALLOCATION: 2, STATUS_CODE: 2 }
+        });
+
+        let pending = pendingFresh + rejFromSup;
 
         // Approved proposals by Clerk (allocated to channel = 1)
         let approve = await this.TRNPMSPROPOSALRepository.count({
-            where: [
-                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, CHANNEL_APPROVAL_ALLOCATION: 1 },
-                { DEPARTMENT_ALLOCATED_TABLE: String(data.value) as any, CHANNEL_APPROVAL_ALLOCATION: 1 }
-            ]
+            where: { DEPARTMENT_ALLOCATED_TABLE: tblVal, CHANNEL_APPROVAL_ALLOCATION: 1 }
         });
 
-        // Rejected proposals by Clerk (channel allocation = 2)
+        // Rejected proposals by Clerk returned to HOD (channel allocation = 2, STATUS_CODE = 0)
         let rejClerk = await this.TRNPMSPROPOSALRepository.count({
-            where: [
-                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, CHANNEL_APPROVAL_ALLOCATION: 2 },
-                { DEPARTMENT_ALLOCATED_TABLE: String(data.value) as any, CHANNEL_APPROVAL_ALLOCATION: 2 }
-            ]
+            where: { DEPARTMENT_ALLOCATED_TABLE: tblVal, CHANNEL_APPROVAL_ALLOCATION: 2, STATUS_CODE: 0 }
         });
 
         let rejSup = rejClerk;
@@ -338,7 +292,7 @@ export class DashboardService {
         approveequipment = countapp;
 
         return {
-            total, pending, rejSup, rejClerk, rejected, approve, pendingTravel, rejectSupTravel, approveTravel, pendingequipment, rejectSupequipment, approveequipment
+            total, pending, rejSup, rejClerk, rejFromSup, rejected, approve, pendingTravel, rejectSupTravel, approveTravel, pendingequipment, rejectSupequipment, approveequipment
         };
     }
 
@@ -423,6 +377,7 @@ export class DashboardService {
         // number on the dashboard card = the number of rows the linked page shows.
         const pendingAtHod = await this.TRNPMSPROPOSALRepository.count({ where: { STATUS_CODE: 0, HOD_APPROVAL: 0 } })
         const rejectedByHod = await this.TRNPMSPROPOSALRepository.count({ where: { STATUS_CODE: 0, HOD_APPROVAL: 2 } })
+        const rejectedByChannel = await this.TRNPMSPROPOSALRepository.count({ where: { STATUS_CODE: 2 } })
         // "Proposal Pending For Approval" page (/proposal/departmentApprove)
         const channelProposals = await this.TRNPMSPROPOSALRepository.find({
             where: { STATUS_CODE: 0, CHANNEL_APPROVAL_ALLOCATION: 1 },
@@ -437,16 +392,19 @@ export class DashboardService {
         let atVC = 0;
 
         channelProposals.forEach(p => {
-            const ch = p.channel || [];
-            if (ch.length === 0) {
+            const ch = [...(p.channel || [])].sort((a: any, b: any) => Number(a.CODE || 0) - Number(b.CODE || 0));
+            const lastCh = ch[ch.length - 1];
+            const lastP = Number(lastCh?.Priority || 0);
+            const lastS = Number(lastCh?.STATUS_CODE || 0);
+            if (ch.length === 0 || (lastP === 9 && lastS === 2)) {
                 atSuperintendent++;
-            } else if (ch.some(x => x.Priority == 9 && x.STATUS_CODE == 1) && !ch.some(x => x.Priority > 9)) {
+            } else if (lastS === 1 && lastP === 9) {
                 atAR++;
-            } else if (ch.some(x => x.Priority == 10 && x.STATUS_CODE == 1) && !ch.some(x => x.Priority > 10)) {
+            } else if (lastS === 1 && lastP === 10) {
                 atDR++;
-            } else if (ch.some(x => x.Priority == 11 && x.STATUS_CODE == 1) && !ch.some(x => x.Priority > 11)) {
+            } else if (lastS === 1 && lastP === 11) {
                 atPVC++;
-            } else if (ch.some(x => x.Priority == 12 && x.STATUS_CODE == 1) && !ch.some(x => x.Priority > 12)) {
+            } else if (lastS === 1 && lastP === 12) {
                 atVC++;
             }
         });
@@ -465,7 +423,7 @@ export class DashboardService {
 
         return {
             total, pendingChannel, approveChannel, pendingfundingAgency, approvefundingAgency, tottravelPermission, pendingtravelPermission, approveTravelPermission, pendingBudgetHead, totEquiPermission, penEquiPermission, approveEquPermission,
-            pendingAtHod, rejectedByHod, pendingAtChannelStage, agencyToForward, agencyAwaiting, travelAtChannel, equipAtChannel, budgetHeadToCreate,
+            pendingAtHod, rejectedByHod, rejectedByChannel, pendingAtChannelStage, agencyToForward, agencyAwaiting, travelAtChannel, equipAtChannel, budgetHeadToCreate,
             atSuperintendent, atAR, atDR, atPVC, atVC
         }
     }
@@ -735,12 +693,31 @@ export class DashboardService {
     // NEW (performance): the three status tables below used to load EVERY agency/department/scheme together with ALL its
     // proposals (and their relations) just to count rows in JavaScript. Same numbers now come from one GROUP BY query.
     // If the new query ever fails the old implementation (kept as *Old) is used, so the dashboard never breaks.
+    private countCompletionStatuses(proposals: any[]) {
+        let Complete = 0;
+        let Inprocess = 0;
+        let Stopped = 0;
+        (proposals || []).forEach(ele => {
+            if (ele.FUNDING_AGENCY_STATUS == 1) {
+                const isDone = ele.PROJECT_COMPLETION_STATUS == 1 || (Array.isArray(ele.finalReportTran) && ele.finalReportTran.length > 0);
+                if (isDone) {
+                    Complete += 1;
+                } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
+                    Stopped += 1;
+                } else {
+                    Inprocess += 1;
+                }
+            }
+        });
+        return { Complete, Inprocess, Stopped };
+    }
+
     private async statusCounts(repo: any) {
         const rows = await repo.createQueryBuilder('e')
             .leftJoin('e.proposal', 'p')
             .select('e.NAME', 'NAME')
-            .addSelect('COUNT(CASE WHEN p.FUNDING_AGENCY_STATUS = 1 AND p.PROJECT_COMPLETION_STATUS = 0 THEN 1 END)', 'Complete')
-            .addSelect('COUNT(CASE WHEN p.FUNDING_AGENCY_STATUS = 1 AND p.PROJECT_COMPLETION_STATUS = 1 THEN 1 END)', 'Inprocess')
+            .addSelect('COUNT(CASE WHEN p.FUNDING_AGENCY_STATUS = 1 AND (p.PROJECT_COMPLETION_STATUS = 1 OR EXISTS (SELECT 1 FROM progressreportfinal prf WHERE prf."TRAN_NO" = p."TRAN_NO")) THEN 1 END)', 'Complete')
+            .addSelect('COUNT(CASE WHEN p.FUNDING_AGENCY_STATUS = 1 AND (p.PROJECT_COMPLETION_STATUS IS NULL OR p.PROJECT_COMPLETION_STATUS = 0) AND NOT EXISTS (SELECT 1 FROM progressreportfinal prf WHERE prf."TRAN_NO" = p."TRAN_NO") THEN 1 END)', 'Inprocess')
             .addSelect('COUNT(CASE WHEN p.FUNDING_AGENCY_STATUS = 1 AND p.PROJECT_COMPLETION_STATUS = 2 THEN 1 END)', 'Stopped')
             .groupBy('e.CODE').addGroupBy('e.NAME')
             .orderBy('e.CODE', 'DESC')
@@ -765,38 +742,15 @@ export class DashboardService {
         let response = []
         let data = await this.MSTFUNDINGAGENCYRepository.find({
             select: ['NAME'],
-            relations: ['proposal', 'proposal.funAjency'],
+            relations: ['proposal', 'proposal.funAjency', 'proposal.finalReportTran'],
             order: { CODE: 'DESC' }
         });
         data.forEach(element => {
-            let element1 = {}
-            let Comcount = 0
-            let inprocount = 0
-            let stopcount = 0
-            element.proposal.forEach(ele => {
-                if (ele.FUNDING_AGENCY_STATUS == 1) {
-                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
-
-                        Comcount = Comcount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
-                        inprocount = inprocount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
-                        stopcount = stopcount + 1
-                    }
-                }
-            });
-            element1['NAME'] = element.NAME
-            element1['Complete'] = Comcount
-            element1['Inprocess'] = inprocount
-            element1['Stopped'] = stopcount
-            response.push(element1)
+            const counts = this.countCompletionStatuses(element.proposal);
+            response.push({ NAME: element.NAME, ...counts });
         });
 
         return response
-        // return new Pagination4<TRNPMSPROPOSAL[]>({
-        //     data,
-        //     recordsTotal,
-        // });
     }
     async loadFunding1(data1) {
         let array = data1.toString().split(",");
@@ -815,69 +769,30 @@ export class DashboardService {
             toDate = array[1]
         }
         let data = await this.MSTFUNDINGAGENCYRepository.find({
-            relations: ['proposal', 'proposal.funAjency'],
+            relations: ['proposal', 'proposal.funAjency', 'proposal.finalReportTran'],
             where: { fromDat, toDate } as any,
             order: { CODE: 'DESC' },
 
         });
         data.forEach(element => {
-            let Comcount = 0
-            let inprocount = 0
-            let stopcount = 0
-            element.proposal.forEach(ele => {
-                if (ele.FUNDING_AGENCY_STATUS == 1) {
-                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
-
-                        Comcount = Comcount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
-                        inprocount = inprocount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
-                        stopcount = stopcount + 1
-                    }
-                }
-            });
-            element['Complete'] = Comcount
-            element['Inprocess'] = inprocount
-            element['Stopped'] = stopcount
+            const counts = this.countCompletionStatuses(element.proposal);
+            element['Complete'] = counts.Complete;
+            element['Inprocess'] = counts.Inprocess;
+            element['Stopped'] = counts.Stopped;
         });
 
         return data
-        // return new Pagination4<TRNPMSPROPOSAL[]>({
-        //     data,
-        //     recordsTotal,
-        // });
     }
 
     async load1Old() {
         let response = []
         let data = await this.MSTCOMMDEPARTMENTYRepository.find({
-            relations: ['proposal'],
+            relations: ['proposal', 'proposal.finalReportTran'],
             order: { CODE: 'DESC' }
         });
         data.forEach(element => {
-            let element1 = {}
-            let Comcount = 0
-            let inprocount = 0
-            let stopcount = 0
-            element.proposal.forEach(ele => {
-
-                if (ele.FUNDING_AGENCY_STATUS == 1) {
-                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
-
-                        Comcount = Comcount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
-                        inprocount = inprocount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
-                        stopcount = stopcount + 1
-                    }
-                }
-            });
-
-            element1['NAME'] = element.NAME
-            element1['Complete'] = Comcount
-            element1['Inprocess'] = inprocount
-            element1['Stopped'] = stopcount
-            response.push(element1)
+            const counts = this.countCompletionStatuses(element.proposal);
+            response.push({ NAME: element.NAME, ...counts });
         });
         return response
     }
@@ -885,31 +800,12 @@ export class DashboardService {
     async load2Old() {
         let response = []
         let data = await this.MSTSCHEMERepository.find({
-            relations: ['proposal', 'proposal.department'],
+            relations: ['proposal', 'proposal.department', 'proposal.finalReportTran'],
             order: { CODE: 'DESC' }
         });
         data.forEach(element => {
-            let element1 = {}
-            let Comcount = 0
-            let inprocount = 0
-            let stopcount = 0
-            element.proposal.forEach(ele => {
-                if (ele.FUNDING_AGENCY_STATUS == 1) {
-                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
-
-                        Comcount = Comcount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
-                        inprocount = inprocount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
-                        stopcount = stopcount + 1
-                    }
-                }
-            });
-            element1['NAME'] = element.NAME
-            element1['Complete'] = Comcount
-            element1['Inprocess'] = inprocount
-            element1['Stopped'] = stopcount
-            response.push(element1)
+            const counts = this.countCompletionStatuses(element.proposal);
+            response.push({ NAME: element.NAME, ...counts });
         });
         return response
     }
@@ -919,34 +815,13 @@ export class DashboardService {
         var object = {}
         object['EmpRoleID'] = 4
         let data = await this.MSTEMPROLEDEFINERepository.find({
-            relations: ['employeeid', 'employeeid.emp'],
+            relations: ['employeeid', 'employeeid.emp', 'employeeid.emp.finalReportTran'],
             where: object,
             order: { id: 'DESC' }
         });
         data.forEach(element => {
-            let element1 = {}
-            let Comcount = 0
-            let inprocount = 0
-            let stopcount = 0
-            element.employeeid['emp'].forEach(ele => {
-                if (ele.FUNDING_AGENCY_STATUS == 1) {
-                    if (ele.PROJECT_COMPLETION_STATUS == 0) {
-
-                        Comcount = Comcount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 1) {
-                        inprocount = inprocount + 1
-                    } else if (ele.PROJECT_COMPLETION_STATUS == 2) {
-                        stopcount = stopcount + 1
-                    }
-                }
-
-                // element1['NAME'] = ele.SHORT_NAME
-            });
-            element1['NAME'] = element.employeeid['NAME']
-            element1['Complete'] = Comcount
-            element1['Inprocess'] = inprocount
-            element1['Stopped'] = stopcount
-            response.push(element1)
+            const counts = this.countCompletionStatuses(element.employeeid['emp']);
+            response.push({ NAME: element.employeeid['NAME'], ...counts });
         });
         return response
     }
@@ -1192,6 +1067,7 @@ export class DashboardService {
 
             })
             element1['TRAN_NO'] = element.TRAN_NO;
+            element1['EMP_CODE'] = element.EMP_CODE;
             element1['PROJECT_NAME'] = element.PROJECT_NAME;
             element1['NAME'] = element.SHORT_NAME;
             element1['EMP_NAME'] = element.SHORT_NAME;
@@ -1252,6 +1128,270 @@ export class DashboardService {
             response.push(element1)
         });
         return response
+    }
+
+    async loginApprovalReport() {
+        const formatDate = (raw: any): string => {
+            if (!raw) return '-';
+            const str = String(raw).trim();
+            if (/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}$/.test(str)) return str;
+            const d = new Date(str);
+            if (!isNaN(d.getTime())) {
+                const dd = String(d.getDate()).padStart(2, '0');
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                return `${dd}/${mm}/${d.getFullYear()}`;
+            }
+            return str;
+        };
+
+        const toAcademicYear = (raw: any, fallback = '2026-2027'): string => {
+            if (!raw) return fallback;
+            const str = String(raw).trim();
+            if (/^\d{4}-\d{4}$/.test(str)) return str;
+            const ddmmyyyy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+            if (ddmmyyyy) {
+                const month = parseInt(ddmmyyyy[2], 10);
+                const year = parseInt(ddmmyyyy[3], 10);
+                return month >= 4 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
+            }
+            const d = new Date(str);
+            if (!isNaN(d.getTime())) {
+                const year = d.getFullYear();
+                const month = d.getMonth() + 1;
+                return month >= 4 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
+            }
+            return fallback;
+        };
+
+        const [roleDefs, departments, proposals, channelRows] = await Promise.all([
+            this.MSTEMPROLEDEFINERepository.find({ relations: ['employeeid', 'empRole'] }),
+            this.MSTCOMMDEPARTMENTYRepository.find(),
+            this.TRNPMSPROPOSALRepository.find({
+                relations: ['department', 'scheme', 'funAjency', 'channel'],
+                order: { TRAN_NO: 'DESC' }
+            }),
+            this.TRNPMSPROPOSALCHANNELRepository.find({
+                relations: ['channel', 'channel.department', 'channel.scheme'],
+                order: { CODE: 'DESC' }
+            })
+        ]);
+
+        const deptMap = new Map<number, string>();
+        departments.forEach(d => deptMap.set(Number(d.CODE), d.NAME));
+
+        const APPROVAL_ROLES = new Set([6, 7, 9, 10, 11, 12, 13]);
+        const entryMap = new Map<string, any>();
+
+        roleDefs.forEach(def => {
+            const roleId = Number(def.EmpRoleID || 0);
+            if (!APPROVAL_ROLES.has(roleId)) return;
+            const emp: any = (def as any).employeeid;
+            const roleObj: any = (def as any).empRole;
+            if (!emp || !emp.EMP_CODE) return;
+            const empCode = Number(emp.EMP_CODE);
+            const key = `${empCode}_${roleId}`;
+            if (!entryMap.has(key)) {
+                const deptCode = Number(emp.DPT_CODE || 0);
+                entryMap.set(key, {
+                    empCode,
+                    username: emp.USERNAME || `emp_${empCode}`,
+                    name: (emp.NAME || emp.USERNAME || '-').trim(),
+                    roleId,
+                    roleName: roleObj?.NAME || '-',
+                    deptCode,
+                    deptName: deptMap.get(deptCode) || '-',
+                    pendingCount: 0,
+                    actions: [] as any[]
+                });
+            }
+        });
+
+        const allEntries = () => Array.from(entryMap.values());
+
+        // 1. HOD (roleId = 7) & Clerk/Table (roleId = 6) decisions from trnpmsproposal
+        proposals.forEach((p: any) => {
+            const deptName = p.department?.NAME || deptMap.get(Number(p.DEPT_CODE || 0)) || '-';
+            const schemeName = p.scheme?.NAME || '-';
+            const title = p.PROJECT_NAME || '-';
+            const piName = p.SHORT_NAME || '-';
+            const amount = Number(p.TRAN_AMOUNT || 0) || 0;
+
+            const hodRawDate = p.DEPARTMENT_TABLE_ALLOCATION_DATE || p.HOD_APPROVAL_DATE || p.PROJECT_START_DATE || p.SYSADD_DATETIME;
+            const hodYear = toAcademicYear(hodRawDate);
+            const hodDateStr = formatDate(hodRawDate);
+            const hodEntries = allEntries().filter(e => e.roleId === 7 && e.deptCode === Number(p.DEPT_CODE || 0));
+
+            hodEntries.forEach(hod => {
+                if (Number(p.HOD_APPROVAL) === 1) {
+                    hod.actions.push({
+                        code: `HOD_A_${p.TRAN_NO}`,
+                        tranNo: p.TRAN_NO,
+                        projectTitle: title,
+                        piName,
+                        deptName,
+                        schemeName,
+                        amount,
+                        action: 'Approved',
+                        actionStatusCode: 1,
+                        remark: p.HOD_COMMENT || '-',
+                        date: hodDateStr,
+                        academicYear: hodYear
+                    });
+                } else if (Number(p.HOD_APPROVAL) === 2) {
+                    hod.actions.push({
+                        code: `HOD_R_${p.TRAN_NO}`,
+                        tranNo: p.TRAN_NO,
+                        projectTitle: title,
+                        piName,
+                        deptName,
+                        schemeName,
+                        amount,
+                        action: 'Rejected',
+                        actionStatusCode: 2,
+                        remark: p.HOD_COMMENT || '-',
+                        date: hodDateStr,
+                        academicYear: hodYear
+                    });
+                } else if (Number(p.HOD_APPROVAL) === 0 && Number(p.STATUS_CODE) === 0) {
+                    hod.pendingCount++;
+                }
+            });
+
+            // Clerk / Table (roleId = 6)
+            const tableEmpCode = Number(p.DEPARTMENT_ALLOCATED_TABLE || 0);
+            if (tableEmpCode > 0) {
+                const clerkEntries = allEntries().filter(e => e.roleId === 6 && e.empCode === tableEmpCode);
+                const clerkRawDate = p.CHANNEL_APPROVAL_ALLOCATION_DATE || p.SYSCHNG_DATETIME || p.SYSADD_DATETIME;
+                const clerkYear = toAcademicYear(clerkRawDate);
+                const clerkDateStr = formatDate(clerkRawDate);
+
+                clerkEntries.forEach(clerk => {
+                    if (Number(p.CHANNEL_APPROVAL_ALLOCATION) === 1) {
+                        clerk.actions.push({
+                            code: `CLK_A_${p.TRAN_NO}`,
+                            tranNo: p.TRAN_NO,
+                            projectTitle: title,
+                            piName,
+                            deptName,
+                            schemeName,
+                            amount,
+                            action: 'Approved',
+                            actionStatusCode: 1,
+                            remark: p.TABLE_COMMENT || '-',
+                            date: clerkDateStr,
+                            academicYear: clerkYear
+                        });
+                    } else if (Number(p.CHANNEL_APPROVAL_ALLOCATION) === 2 && Number(p.HOD_APPROVAL) === 1 && Number(p.STATUS_CODE) === 2) {
+                        clerk.pendingCount++;
+                    } else if (Number(p.CHANNEL_APPROVAL_ALLOCATION) === 2) {
+                        clerk.actions.push({
+                            code: `CLK_R_${p.TRAN_NO}`,
+                            tranNo: p.TRAN_NO,
+                            projectTitle: title,
+                            piName,
+                            deptName,
+                            schemeName,
+                            amount,
+                            action: 'Rejected',
+                            actionStatusCode: 2,
+                            remark: p.TABLE_COMMENT || '-',
+                            date: clerkDateStr,
+                            academicYear: clerkYear
+                        });
+                    } else if (Number(p.HOD_APPROVAL) === 1 && Number(p.CHANNEL_APPROVAL_ALLOCATION) === 0 && Number(p.STATUS_CODE) === 0) {
+                        clerk.pendingCount++;
+                    }
+                });
+            }
+
+            // Channel desk pending count (in-process STATUS_CODE = 0 OR higher-officer reject returned to previous channel officer)
+            if (Number(p.CHANNEL_APPROVAL_ALLOCATION) === 1 && (Number(p.STATUS_CODE) === 0 || Number(p.STATUS_CODE) === 2)) {
+                const chList = [...(p.channel || [])].sort((a: any, b: any) => Number(a.CODE || 0) - Number(b.CODE || 0));
+                const last = chList[chList.length - 1];
+                let pendingRoleId = 0;
+                if (Number(p.STATUS_CODE) === 0) {
+                    if (chList.length === 0 || (last && Number(last.Priority) === 9 && Number(last.STATUS_CODE) === 2)) {
+                        pendingRoleId = 9;
+                    } else if (last && Number(last.STATUS_CODE) === 1) {
+                        pendingRoleId = Number(last.Priority) + 1;
+                    }
+                } else if (Number(p.STATUS_CODE) === 2 && last && Number(last.STATUS_CODE) === 2 && Number(last.Priority) >= 10) {
+                    pendingRoleId = Number(last.Priority) - 1;
+                }
+                if (pendingRoleId >= 9 && pendingRoleId <= 13) {
+                    allEntries().filter(e => e.roleId === pendingRoleId).forEach(e => { e.pendingCount++; });
+                }
+            }
+        });
+
+        // 2. Channel Officer (Priority 9..13) individual approve/reject audit rows
+        channelRows.forEach((ch: any) => {
+            const empCode = Number(ch.EMP_CODE || 0);
+            const roleId = Number(ch.Priority || 0);
+            if (!empCode) return;
+            const key = `${empCode}_${roleId}`;
+            let target = entryMap.get(key) || allEntries().find(e => e.empCode === empCode);
+            if (!target) {
+                target = {
+                    empCode,
+                    username: ch.USER_NAME || `emp_${empCode}`,
+                    name: (ch.EMP_NAME || ch.USER_NAME || '-').trim(),
+                    roleId,
+                    roleName: ch.EMP_ROLE_NAME || '-',
+                    deptCode: 0,
+                    deptName: '-',
+                    pendingCount: 0,
+                    actions: [] as any[]
+                };
+                entryMap.set(key, target);
+            }
+            const prop: any = ch.channel || {};
+            const actionStatusCode = Number(ch.STATUS_CODE || 0);
+            if (actionStatusCode !== 1 && actionStatusCode !== 2) return;
+            const rawDate = ch.DATE || ch.SYSADD_DATETIME;
+            target.actions.push({
+                code: ch.CODE,
+                tranNo: ch.TRAN_NO,
+                projectTitle: prop.PROJECT_NAME || '-',
+                piName: prop.SHORT_NAME || '-',
+                deptName: prop.department?.NAME || '-',
+                schemeName: prop.scheme?.NAME || '-',
+                amount: Number(prop.TRAN_AMOUNT || 0) || 0,
+                action: actionStatusCode === 1 ? 'Approved' : 'Rejected',
+                actionStatusCode,
+                remark: ch.CHANN_COMMENT || '-',
+                date: formatDate(rawDate),
+                academicYear: toAcademicYear(rawDate)
+            });
+        });
+
+        // Summarize counts and sort active logins first
+        const rows = allEntries().map(entry => {
+            const approvedSet = new Set<number>();
+            const rejectedSet = new Set<number>();
+            let approveActions = 0;
+            let rejectActions = 0;
+            entry.actions.forEach((a: any) => {
+                if (a.actionStatusCode === 1) {
+                    approveActions++;
+                    approvedSet.add(Number(a.tranNo));
+                } else if (a.actionStatusCode === 2) {
+                    rejectActions++;
+                    rejectedSet.add(Number(a.tranNo));
+                }
+            });
+            return {
+                ...entry,
+                approvedProjects: approvedSet.size,
+                rejectedProjects: rejectedSet.size,
+                approveActions,
+                rejectActions,
+                totalActions: approveActions + rejectActions
+            };
+        });
+
+        rows.sort((a, b) => (b.totalActions - a.totalActions) || (b.pendingCount - a.pendingCount) || (a.roleId - b.roleId) || a.username.localeCompare(b.username));
+        return rows;
     }
 
 }

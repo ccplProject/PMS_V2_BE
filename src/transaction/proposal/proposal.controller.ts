@@ -123,7 +123,8 @@ async loadrejectDept(
             : dataTableParameters.start,
 
         filterData: dataTableParameters.filterData, // EMP_CODE
-        DeptCode: dataTableParameters.DeptCode      // DPT_CODE
+        DeptCode: dataTableParameters.DeptCode,     // DPT_CODE
+        TableCode: dataTableParameters.TableCode    // DEPARTMENT_ALLOCATED_TABLE (Clerk EMP_CODE)
     });
 }
     @Post('loadrejecthod')
@@ -133,6 +134,7 @@ async loadrejectDept(
             limit: Object.prototype.hasOwnProperty.call(request.query, 'limit') ? request.query.limit : dataTableParameters.length,
             page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
             filterData: dataTableParameters.filterData,
+            DeptCode: dataTableParameters.DeptCode
 
         });
     }
@@ -144,6 +146,7 @@ async loadrejectDept(
             limit: Object.prototype.hasOwnProperty.call(request.query, 'limit') ? request.query.limit : dataTableParameters.length,
             page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
             filterData: dataTableParameters.filterData,
+            includeAll: dataTableParameters.includeAll,
 
         });
     }
@@ -349,6 +352,7 @@ async loadrejectDept(
             limit: Object.prototype.hasOwnProperty.call(request.query, 'limit') ? request.query.limit : dataTableParameters.length,
             page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
             filterData: dataTableParameters.filterData,
+            TableCode: dataTableParameters.TableCode,
 
         });
     }
@@ -426,5 +430,25 @@ async getApprovedLastPriority(
 ): Promise<any> {
   return await this.proposalService.getApprovedLastPriority(Number(TRAN_NO));
 }
+
+    @Get('piList')
+    async getPiDirectory() {
+        return await this.proposalService.getPiDirectory();
+    }
+
+    @Get('piHistory/:empCode')
+    async getPiAllHistoryByParam(@Param('empCode') empCode: number) {
+        return await this.proposalService.getPiAllHistory(Number(empCode));
+    }
+
+    @Post('piHistory')
+    async getPiAllHistory(@Body() body: { empCode?: number; empName?: string }) {
+        return await this.proposalService.getPiAllHistory(body?.empCode, body?.empName);
+    }
+
+    @Post('progressList')
+    async getProgressList(@Body() body: { roleCode?: number; empCode?: number; deptCode?: number }) {
+        return await this.proposalService.getProgressList(body || {});
+    }
 
 }

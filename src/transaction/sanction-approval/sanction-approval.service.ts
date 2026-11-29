@@ -265,7 +265,23 @@ export class SanctionApprovalService {
     });
   }
 
+  private parseOptionalInt(value: any): number | null {
+    if (value === undefined || value === null) {
+      return null;
+    }
+    const text = String(value).trim();
+    if (!text) {
+      return null;
+    }
+    const parsed = parseInt(text, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
   async getItemHead(data) {
-    return await this.sanctionBudgetRepository.find({where: {TRAN_NO: data.TRAN_NO, ITEM_TYPE:data.ITEM_TYPE}})
+    const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+    if (tranNo === null) {
+      return [];
+    }
+    return await this.sanctionBudgetRepository.find({ where: { TRAN_NO: tranNo, ITEM_TYPE: data?.ITEM_TYPE } });
   }
 }
