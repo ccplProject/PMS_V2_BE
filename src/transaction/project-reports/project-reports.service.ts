@@ -286,13 +286,15 @@ export class ProjectReportsService {
             },
         );
 
+        // OLD (disabled): advanced PROJECT_YEAR when a 2nd-year yearly report was filed. The project year now changes only when the PI
+        // closes year 1 (project-year module), because that step also carries the unspent amounts forward and freezes year 1.
         // Advance proposal PROJECT_YEAR if a 2nd-year yearly progress report was filed
-        if (projectYear >= 2) {
-            const existingProp = await this.proposalRepository.findOne({ where: { TRAN_NO: tranNo } });
-            if (existingProp && Number(existingProp.PROJECT_YEAR || 1) < projectYear) {
-                await this.proposalRepository.update(tranNo, { PROJECT_YEAR: projectYear });
-            }
-        }
+        // if (projectYear >= 2) {
+        //     const existingProp = await this.proposalRepository.findOne({ where: { TRAN_NO: tranNo } });
+        //     if (existingProp && Number(existingProp.PROJECT_YEAR || 1) < projectYear) {
+        //         await this.proposalRepository.update(tranNo, { PROJECT_YEAR: projectYear });
+        //     }
+        // }
 
         return { success: true, report: result, attachments };
     }

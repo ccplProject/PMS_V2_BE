@@ -19,6 +19,7 @@ import { MSTEMPROLEDEFINE } from 'src/entity/MSTEMPROLEDEFINE.entity';
 import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
 import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
 import { assertProjectYearNotPassed } from 'src/utility/project-lock.util';
+import { currentProjectYear, projectYearOf, recordYear } from 'src/utility/project-year.util';
 var path = require('path');
 const ejs = require('ejs');
 @Injectable()
@@ -129,7 +130,10 @@ export class ItemPurchaseService {
             for (let i = 0; i <= data.length - 1; i++) {
                 if (data[i]['ItemPermission'].length != 0) {
                     if (options.filterData == data[i]['itemTran']['department']['CODE']) {
-                        if (data[i]['ItemPermission'].find((obj) => obj.HOD_APPROVAL != 1)) {
+                        // OLD: if (data[i]['ItemPermission'].find((obj) => obj.HOD_APPROVAL != 1)) {
+                        // NEW: rows auto-created at final approval are drafts (STATUS_CODE 9) until the PI submits the real
+                        // purchase; HOD must not see the request before that.
+                        if (data[i]['ItemPermission'].find((obj) => obj.HOD_APPROVAL != 1 && Number(obj.STATUS_CODE) !== 9)) {
                             newdata.push(data[i])
                             count++
                         }
@@ -171,7 +175,9 @@ export class ItemPurchaseService {
     async statusCodeZeroTable(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
         const filterVal = this.parseOptionalInt(options.filterData);
         let [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
-            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            // OLD: relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+            // NEW: also load 'ItemID' (channel approval/reject rows) so the clerk list can show who rejected and the comment
+            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency', 'ItemID'],
             take: options.limit,
             skip: options.page,
             where: [
@@ -471,6 +477,7 @@ export class ItemPurchaseService {
             let item = new REQUESTITEMPURCHASEPERMISSION()
             item['TRAN_NO'] = tranNo
             item['ITEM_TYPE'] = element.ITEM_TYPE
+            item['PROJECT_YEAR'] = projectYearOf(proposal) // NEW: year the request is made in
             item['ITEM_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_HEAD_CODE)
             item['ITEM_HEAD_NAME'] = element.ITEM_HEAD_NAME
             item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(element?.ITEM_SUB_HEAD_CODE)
@@ -690,6 +697,12 @@ export class ItemPurchaseService {
             });
         }
 
+        // NEW: a request that has already passed the whole approval chain (STATUS_CODE 1) must not be taken back to
+        // "pending" by a request-stage HOD approval (it reset STATUS_CODE and CHANNEL_APPROVAL_ALLOCATION to 0 and the
+        // request disappeared from the chain / actual-purchase flow). The HOD approves the ACTUAL purchase instead.
+        if (itemRecord && Number(itemRecord.STATUS_CODE) === 1) {
+            throw new BadRequestException('This request is already fully approved. Please approve the actual purchase (Approve Item Purchase Requests) instead.');
+        }
         const tranNo = this.parseOptionalInt(data.TRAN_NO || itemRecord?.TRAN_NO);
         let userdata1 = null;
         if (tranNo !== null) {
@@ -921,6 +934,8 @@ export class ItemPurchaseService {
             const add = await this.TRNITEMPURCHASEPERMISSIONCHANNELRepository.insert(item);
 
             const isFinalApprovalAt9 = Number(data.APPROVED_LAST_PRIORITY) === 9;
+            // NEW: fully approved -> pre-create the actual purchase rows from the request (like travel)
+            if (isFinalApprovalAt9) { await this.createActualFromRequest(data.CODE, data.TRAN_NO, data.USER_NAME); }
             await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
                 .update(REQUESTITEMPURCHASEPERMISSION)
                 .set({
@@ -955,6 +970,8 @@ export class ItemPurchaseService {
 
             const isFinalApproval = (addData && addData.APPROVED_LAST_PRIORITY == data.Priority) || data.Priority == 13 || (!addData && data.Priority >= 10);
             if (isFinalApproval) {
+                // NEW: fully approved -> pre-create the actual purchase rows from the request (like travel)
+                await this.createActualFromRequest(data.CODE, data.TRAN_NO, data.USER_NAME);
                 let data1 = await this.REQUESTITEMPURCHASEPERMISSIONRepository.createQueryBuilder("item")
                     .update(REQUESTITEMPURCHASEPERMISSION)
                     .set({
@@ -1325,6 +1342,53 @@ export class ItemPurchaseService {
     // }
 
 
+    // NEW (same idea as travel): when an item purchase request is fully approved, create the "actual purchase" rows from the
+    // request so the PI sees them pre-filled and only corrects the actual cost. Rows are drafts (STATUS_CODE 9, IS_APPROVED_FINANCE 0)
+    // until the PI submits (insertItemPurchase turns them into STATUS_CODE 0). Safe to call twice: does nothing if rows exist.
+    // A failure here is only logged - the approval itself must not fail; the PI can still enter the actual purchase by hand.
+    private async createActualFromRequest(requestCode: any, tranNoRaw: any, userName: any) {
+        try {
+            const code = this.parseOptionalInt(requestCode);
+            if (code === null) return;
+            const req = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findOne({ where: { CODE: code } });
+            if (!req) return;
+            const exists = await this.ASACTUALITEMPURCHASERepository.count({ where: { ITEM_PURCHASE_PERMISSION_ID: code } });
+            if (exists) return;
+            const actual = new ASACTUALITEMPURCHASE();
+            actual['TRAN_NO'] = this.parseOptionalInt(tranNoRaw) ?? req.TRAN_NO;
+            actual['ITEM_PURCHASE_PERMISSION_ID'] = code;
+            actual['ITEM_TYPE'] = req.ITEM_TYPE;
+            actual['ITEM_HEAD_CODE'] = req.ITEM_HEAD_CODE;
+            actual['ITEM_HEAD_NAME'] = req.ITEM_HEAD_NAME;
+            actual['ITEM_SUB_HEAD_CODE'] = req.ITEM_SUB_HEAD_CODE;
+            actual['ITEM_SUB_HEAD_NAME'] = req.ITEM_SUB_HEAD_NAME;
+            actual['ITEM_SELECT_MODE_PURCHASE'] = req.ITEM_SELECT_MODE_PURCHASE;
+            actual['ITEM_SELECT_MODE_PURCHASE_NAME'] = req.ITEM_SELECT_MODE_PURCHASE_NAME;
+            actual['ITEM_QTY'] = req.ITEM_QTY;
+            actual['ITEM_COST'] = req.ITEM_COST;
+            actual['COMMENT'] = req.COMMENT;
+            actual['IS_APPROVED_FINANCE'] = 0; // pending pgbills123 (Finance) approval
+            actual['STATUS_CODE'] = 9;         // draft: not yet submitted by the PI
+            actual['PROJECT_YEAR'] = recordYear(req); // NEW: same project year as the request
+            actual['USER_NAME'] = userName || req['USER_NAME'];
+            await this.ASACTUALITEMPURCHASERepository.insert(actual);
+        } catch (e) {
+            new Logger('ItemPurchase').error('auto-create of actual purchase failed (ignored, PI can enter it by hand): ' + e);
+        }
+    }
+
+    // NEW: the grid sends every row of the screen. A row that already exists as an actual purchase is either loaded from the
+    // database (has ITEM_PURCHASE_PERMISSION_ID, its own CODE) or an edited one (has id = actual row code). Only rows that really
+    // belong to this project and permission count as existing; everything else is a new row (inserted as before).
+    private async findExistingActual(el: any, tranNo: number, permissionId: number | null) {
+        const hasPerm = el?.ITEM_PURCHASE_PERMISSION_ID !== undefined && el?.ITEM_PURCHASE_PERMISSION_ID !== null && el?.ITEM_PURCHASE_PERMISSION_ID !== '';
+        const rowCode = hasPerm ? this.parseOptionalInt(el?.CODE) : this.parseOptionalInt(el?.id);
+        if (rowCode === null || permissionId === null) return null;
+        return await this.ASACTUALITEMPURCHASERepository.findOne({
+            where: { CODE: rowCode, TRAN_NO: tranNo, ITEM_PURCHASE_PERMISSION_ID: permissionId }
+        });
+    }
+
     async insertItemPurchase(data) {
         const tranNo = this.parseOptionalInt(data?.TRAN_NO);
         if (tranNo === null) {
@@ -1333,6 +1397,8 @@ export class ItemPurchaseService {
         // NEW (duplicate guard): the same actual purchase (same project, permission, cost, quantity and comment) was accepted twice
         // when the button was pressed twice / the request was repeated. A different purchase under the same permission is still allowed.
         for (const el of (data.TravelData || [])) {
+            // NEW: rows that already exist (e.g. auto-created at final approval) are updated below, not duplicate-checked
+            if (await this.findExistingActual(el, tranNo, this.parseOptionalInt(data?.CODE))) continue;
             const whereClause: any = {
                 TRAN_NO: tranNo,
                 ITEM_PURCHASE_PERMISSION_ID: this.parseOptionalInt(el?.CODE),
@@ -1349,88 +1415,109 @@ export class ItemPurchaseService {
             }
         }
 
-    for (const travel of (data.TravelData || [])) {
+        for (const travel of (data.TravelData || [])) {
 
-        const item = new ASACTUALITEMPURCHASE();
+            const item = new ASACTUALITEMPURCHASE();
 
-        item['TRAN_NO'] = tranNo;
-        item['ITEM_PURCHASE_PERMISSION_ID'] = this.parseOptionalInt(travel?.CODE);
-        item['ITEM_TYPE'] = travel.ITEM_TYPE;
-        item['ITEM_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_HEAD_CODE);
-        item['ITEM_HEAD_NAME'] = travel.ITEM_HEAD_NAME;
-        item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_SUB_HEAD_CODE);
-        item['ITEM_SUB_HEAD_NAME'] = travel.ITEM_SUB_HEAD_NAME;
-        item['ITEM_SELECT_MODE_PURCHASE'] = this.parseOptionalInt(travel?.ITEM_SELECT_MODE_PURCHASE);
-        item['ITEM_SELECT_MODE_PURCHASE_NAME'] = travel.ITEM_SELECT_MODE_PURCHASE_NAME;
-        item['ITEM_QTY'] = this.parseOptionalInt(travel?.ITEM_QTY);
-        item['ITEM_COST'] = travel.ITEM_COST;
-        item['COMMENT'] = travel.COMMENT;
-        item['STATUS_CODE'] = 0;
-        item['USER_NAME'] = data.USER_NAME;
+            item['TRAN_NO'] = tranNo;
+            item['ITEM_PURCHASE_PERMISSION_ID'] = this.parseOptionalInt(travel?.CODE);
+            item['ITEM_TYPE'] = travel.ITEM_TYPE;
+            item['ITEM_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_HEAD_CODE);
+            item['ITEM_HEAD_NAME'] = travel.ITEM_HEAD_NAME;
+            item['ITEM_SUB_HEAD_CODE'] = this.parseOptionalInt(travel?.ITEM_SUB_HEAD_CODE);
+            item['ITEM_SUB_HEAD_NAME'] = travel.ITEM_SUB_HEAD_NAME;
+            item['ITEM_SELECT_MODE_PURCHASE'] = this.parseOptionalInt(travel?.ITEM_SELECT_MODE_PURCHASE);
+            item['ITEM_SELECT_MODE_PURCHASE_NAME'] = travel.ITEM_SELECT_MODE_PURCHASE_NAME;
+            item['ITEM_QTY'] = this.parseOptionalInt(travel?.ITEM_QTY);
+            item['ITEM_COST'] = travel.ITEM_COST;
+            item['COMMENT'] = travel.COMMENT;
+            item['STATUS_CODE'] = 0;
+            item['USER_NAME'] = data.USER_NAME;
+            item['PROJECT_YEAR'] = await currentProjectYear(this.proposalRepository, tranNo); // NEW
 
-        await this.ASACTUALITEMPURCHASERepository.insert(item);
+            // OLD: await this.ASACTUALITEMPURCHASERepository.insert(item);
+            // NEW: update the existing (auto-created) row instead of inserting a duplicate; STATUS_CODE 0 = submitted by the PI
+            const existingActual = await this.findExistingActual(travel, tranNo, this.parseOptionalInt(data?.CODE));
+            if (existingActual) {
+                await this.ASACTUALITEMPURCHASERepository.update({ CODE: existingActual.CODE }, {
+                    ITEM_TYPE: item['ITEM_TYPE'],
+                    ITEM_HEAD_CODE: item['ITEM_HEAD_CODE'],
+                    ITEM_HEAD_NAME: item['ITEM_HEAD_NAME'],
+                    ITEM_SUB_HEAD_CODE: item['ITEM_SUB_HEAD_CODE'],
+                    ITEM_SUB_HEAD_NAME: item['ITEM_SUB_HEAD_NAME'],
+                    ITEM_SELECT_MODE_PURCHASE: item['ITEM_SELECT_MODE_PURCHASE'],
+                    ITEM_SELECT_MODE_PURCHASE_NAME: item['ITEM_SELECT_MODE_PURCHASE_NAME'],
+                    ITEM_QTY: item['ITEM_QTY'],
+                    ITEM_COST: item['ITEM_COST'],
+                    COMMENT: item['COMMENT'],
+                    STATUS_CODE: 0,
+                    USER_NAME: item['USER_NAME'],
+                } as any);
+            } else {
+                await this.ASACTUALITEMPURCHASERepository.insert(item);
+            }
 
-        if (travel.Document && travel.Document.length > 0) {
+            if (travel.Document && travel.Document.length > 0) {
 
-            for (const docElement of travel.Document) {
+                for (const docElement of travel.Document) {
 
-                for (const [key, value] of Object.entries(docElement || {})) {
-                    if (!value) continue;
+                    for (const [key, value] of Object.entries(docElement || {})) {
+                        if (!value) continue;
 
-                    const matches = value.toString().match(/^data:(.+);base64,(.+)$/);
+                        const matches = value.toString().match(/^data:(.+);base64,(.+)$/);
 
-                    if (!matches || matches.length !== 3) {
-                        continue;
+                        if (!matches || matches.length !== 3) {
+                            continue;
+                        }
+
+                        if (!fs.existsSync('upload')) {
+                            fs.mkdirSync('upload', { recursive: true });
+                        }
+
+                        if (!fs.existsSync(`upload/${tranNo}`)) {
+                            fs.mkdirSync(`upload/${tranNo}`, { recursive: true });
+                        }
+
+                        const response: any = {};
+                        response.type = matches[1];
+                        response.data = Buffer.from(matches[2], 'base64');
+
+                        const mimeType = value
+                            .toString()
+                            .match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0]
+                            .split('/');
+
+                        const fileName = uniqueFileId();
+                        const filePath = `upload/${tranNo}/${fileName}.${mimeType[1]}`;
+
+                        try {
+
+                            await fs.promises.writeFile(
+                                filePath,
+                                response.data
+                            );
+
+                        } catch (err) {
+
+                            continue;
+                        }
+
+                        const document = new ASACTUALITEMPURCHASEATTACH();
+
+                        document['TRAN_NO'] = tranNo;
+                        document['DOC_CODE'] = this.parseOptionalInt(key);
+                        document['ATTACH_PATH'] = filePath;
+                        document['STATUS_CODE'] = 0;
+                        document['USER_NAME'] = data.USER_NAME;
+
+                        await this.ASACTUALITEMPURCHASEATTACHRepository.insert(document);
                     }
-
-                    if (!fs.existsSync('upload')) {
-                        fs.mkdirSync('upload', { recursive: true });
-                    }
-
-                    if (!fs.existsSync(`upload/${tranNo}`)) {
-                        fs.mkdirSync(`upload/${tranNo}`, { recursive: true });
-                    }
-
-                    const response: any = {};
-                    response.type = matches[1];
-                    response.data = Buffer.from(matches[2], 'base64');
-
-                    const mimeType = value
-                        .toString()
-                        .match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0]
-                        .split('/');
-
-                    const fileName = uniqueFileId();
-                    const filePath = `upload/${tranNo}/${fileName}.${mimeType[1]}`;
-
-                    try {
-
-                        await fs.promises.writeFile(
-                            filePath,
-                            response.data
-                        );
-
-                    } catch (err) {
-
-                        continue;
-                    }
-
-                    const document = new ASACTUALITEMPURCHASEATTACH();
-
-                    document['TRAN_NO'] = tranNo;
-                    document['DOC_CODE'] = this.parseOptionalInt(key);
-                    document['ATTACH_PATH'] = filePath;
-                    document['STATUS_CODE'] = 0;
-                    document['USER_NAME'] = data.USER_NAME;
-
-                    await this.ASACTUALITEMPURCHASEATTACHRepository.insert(document);
                 }
             }
         }
-    }
 
-    return true;
-}
+        return true;
+    }
 
     async updateActualItemPurchase(data) {
         let item = new ASACTUALITEMPURCHASE()
@@ -1454,28 +1541,31 @@ export class ItemPurchaseService {
                 FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT
 
             })
-            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            // OLD: .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            // NEW: rows still in draft (STATUS_CODE 9 = PI has not submitted the actual purchase yet) cannot be approved
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID AND (STATUS_CODE IS NULL OR STATUS_CODE <> 9)", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
             .execute();
         // NEW: nothing matched -> the screen used to say "approved" although no actual purchase was approved
-        if (!data1.affected) { throw new BadRequestException('No actual purchase was found for permission ' + data.CODE + ', so nothing was approved'); }
+        // OLD: if (!data1.affected) { throw new BadRequestException('No actual purchase was found for permission ' + data.CODE + ', so nothing was approved'); }
+        if (!data1.affected) { throw new BadRequestException('The PI has not submitted the actual purchase and bills for permission ' + data.CODE + ' yet, so nothing was approved'); }
         return;
     }
 
 
     async getasactualitempurchaseAttach() {
-   const data = await this.ASACTUALITEMPURCHASEATTACHRepository
-    .createQueryBuilder('A')
-    .select([
-        'A.TRAN_NO AS TRAN_NO',
-        'A.ATTACH_PATH AS ATTACH_PATH'
-    ])
-    .where('A.STATUS_CODE = :statusCode', {
-        statusCode: 0,
-    })
-    .getRawMany();
+        const data = await this.ASACTUALITEMPURCHASEATTACHRepository
+            .createQueryBuilder('A')
+            .select([
+                'A.TRAN_NO AS TRAN_NO',
+                'A.ATTACH_PATH AS ATTACH_PATH'
+            ])
+            .where('A.STATUS_CODE = :statusCode', {
+                statusCode: 0,
+            })
+            .getRawMany();
 
-    return data;
-}
+        return data;
+    }
 
     async rejectFinance(data) {
         let date = new Date()
@@ -1504,8 +1594,12 @@ export class ItemPurchaseService {
                 HOD_COMMENT: data.HOD_COMMENT,
 
             })
-            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            // OLD: .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            // NEW: draft rows (STATUS_CODE 9 = PI has not submitted the actual purchase yet) cannot be approved by HOD
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID AND (STATUS_CODE IS NULL OR STATUS_CODE <> 9)", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
             .execute();
+        // NEW: nothing updated -> the screen used to say "approved" although nothing was approved
+        if (!data1.affected) { throw new BadRequestException('The PI has not submitted the actual purchase and bills for permission ' + data.CODE + ' yet, so nothing was approved'); }
         return;
     }
 
@@ -1562,7 +1656,8 @@ export class ItemPurchaseService {
             return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({ data: [], recordsTotal: 0 });
         }
         var object = {}
-        object['STATUS_CODE'] = 0
+        // object['STATUS_CODE'] = 0
+        object['STATUS_CODE'] = 2
         object['EMP_CODE'] = empCode
         object['HOD_APPROVAL'] = 2
         const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({

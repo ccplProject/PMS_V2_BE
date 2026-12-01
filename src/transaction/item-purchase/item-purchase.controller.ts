@@ -199,10 +199,25 @@ export class ItemPurchaseController {
     }
 
 
+    // OLD (no approver check):
+    // @Post('/ChannelItem')
+    // insertIntoItemChannel(@Body() data) {
+    //     return this.service.insertIntoItemChannel(data)
+    // }
+    // @Post('/ChannelItem1')
+    // insertIntoItemChannel1(@Body() data) {
+    //     return this.service.insertIntoItemChannel1(data)
+    // }
+
+    // NEW: same as travel approve/reject - checks the caller really holds the role in body.Priority
+    // and that body.EMP_CODE is the logged-in user. APPROVER_CHECK=warn (default, log only) | enforce | off
+    @UseGuards(ApproverGuard)
     @Post('/ChannelItem')
     insertIntoItemChannel(@Body() data) {
         return this.service.insertIntoItemChannel(data)
     }
+
+    @UseGuards(ApproverGuard)
     @Post('/ChannelItem1')
     insertIntoItemChannel1(@Body() data) {
         return this.service.insertIntoItemChannel1(data)

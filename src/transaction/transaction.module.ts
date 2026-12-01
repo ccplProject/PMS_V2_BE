@@ -7,9 +7,10 @@ import { PaymentModule } from './payment/payment.module';
 import { TravelModule } from './travel/travel.module';
 import { ItemPurchaseModule } from './item-purchase/item-purchase.module';
 import { FellowModule } from './fellow/fellow.module';
+import { ProjectYearModule } from './project-year/project-year.module';
 
 @Module({
   imports: [ProposalModule, SanctionApprovalModule, FundingAgenciesModule, BudgetHeadModule, PaymentModule,
-    ItemPurchaseModule, TravelModule,FellowModule]
+    ItemPurchaseModule, TravelModule,FellowModule, ProjectYearModule]
 })
 export class TransactionModule { }

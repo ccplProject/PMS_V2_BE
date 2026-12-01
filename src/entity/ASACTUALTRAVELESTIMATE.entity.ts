@@ -123,6 +123,10 @@ export class ASACTUALTRAVELESTIMATE {
     @Column({ nullable: true })
     USER_NAME: string
 
+    // NEW: project year (1 or 2) of this record; null = year 1 (records made before two-year handling)
+    @Column({ nullable: true })
+    PROJECT_YEAR: number
+
 
     // @OneToMany(() => ASACTUALTRAVELESTIMATEATTACH, estTravelAttach => estTravelAttach.estTravelAttach, {
     //     cascade: ["insert", "update"]

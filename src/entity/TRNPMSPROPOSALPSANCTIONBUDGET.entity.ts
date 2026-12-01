@@ -56,6 +56,10 @@ export class TRNPMSPROPOSALPSANCTIONBUDGET {
     @Column({ nullable: true })
     ITEM_SANC_COST_TOTAL: string
 
+    // NEW: amount carried forward from the previous year (already included in ITEM_SANC_COST); null = none
+    @Column({ nullable: true })
+    CARRY_FORWARD: string
+
     @Column({ nullable: true })
     BUDGET_HEAD: string
 

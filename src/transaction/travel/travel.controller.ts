@@ -41,6 +41,12 @@ export class TravelController {
         return this.service.insertEstimateTravel(data)
     }
 
+    // NEW: PI corrects / completes the actual travel expenses that were pre-created at final approval
+    @Put('/updateEstimate')
+    updateEstimateTravel(@Body() data) {
+        return this.service.updateEstimateTravel(data)
+    }
+
     @Post('/travelPerChannel')
     insertIntoTravelChannel(@Body() data) {
         return this.service.insertIntoTravelChannel(data)

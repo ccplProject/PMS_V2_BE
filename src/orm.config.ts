@@ -15,7 +15,7 @@ export const config: TypeOrmModuleOptions = {
   host: process.env.DB_HOST || 'localhost',
   database: process.env.DB_NAME || 'PMS-Test',
   // database: 'newPMSBacupT',
-  synchronize: process.env.DB_SYNCHRONIZE !== 'false',
+  synchronize: process.env.DB_SYNCHRONIZE !== 'true',
 
   logging: false,
   entities: ['dist/**/*.entity{.ts,.js}'],
@@ -31,22 +31,6 @@ export const config: TypeOrmModuleOptions = {
 //   type: 'oracle',
 //   username: 'BWAYSFAS',
 //   password: 'BWAYSFAS',
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 //   port: 1521,

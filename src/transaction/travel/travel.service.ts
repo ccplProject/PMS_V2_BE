@@ -22,6 +22,7 @@ import { MailService } from 'src/mail/mail.service';
 import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
 import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
 import { assertProjectYearNotPassed } from 'src/utility/project-lock.util';
+import { currentProjectYear, recordYear } from 'src/utility/project-year.util';
 
 var path = require('path');
 const ejs = require('ejs');
@@ -134,7 +135,9 @@ export class TravelService {
             const proposal = await this.proposalRepository.findOne({ where: { TRAN_NO: data.TRAN_NO } });
             assertProjectYearNotPassed(proposal);
         }
+        const projYear = data && data.TRAN_NO ? await currentProjectYear(this.proposalRepository, Number(data.TRAN_NO)) : 1; // NEW: project year this request is made in
         let travelName = new TRAVELPLANAME()
+        travelName['PROJECT_YEAR'] = projYear // NEW
         travelName['TRAN_NO'] = data.TRAN_NO
         travelName['TRAVEL_PLAN_NAME'] = data.TRAVEL_PLAN_NAME
         travelName['EMP_CODE'] = data.EMP_CODE
@@ -151,6 +154,7 @@ export class TravelService {
             modeName = []
             let travel = new REQUESTTRAVELPERMISSION()
             travel['TRAN_NO'] = data.TRAN_NO
+            travel['PROJECT_YEAR'] = projYear // NEW
             travel['EMP_CODE'] = data.EMP_CODE
             travel['TRAVEL_FROM'] = element.TRAVEL_FROM
             travel['TRAVEL_TO'] = element.TRAVEL_TO
@@ -1055,11 +1059,13 @@ export class TravelService {
     //insert into estimate travel with attachment
     async insertEstimateTravel(data) {
         let date = new Date()
+        const estYear = await currentProjectYear(this.proposalRepository, Number(data.TRAN_NO)); // NEW
         // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
         await Promise.all((data.array).map(async (element) => {
             console.log("Element:", element)
             let travel = new ASACTUALTRAVELESTIMATE()
             travel['TRAN_NO'] = data.TRAN_NO
+            travel['PROJECT_YEAR'] = estYear // NEW
             travel['DATE'] = data.DATE
             travel['TRAVEL_PERMISSION_ID'] = data.TRAVEL_PERMISSION_ID
             travel['TRAVEL_FROM'] = element.TRAVEL_FROM
@@ -1121,6 +1127,64 @@ export class TravelService {
                 }
             }));
         }));
+    }
+
+    // NEW: the actual travel rows are created automatically when the travel permission is fully approved (see approve()), so the
+    // PI screen opens in "Update" mode. insertEstimateTravel only inserts (it would duplicate), and the screen's Update button
+    // used to call /proposal/update (proposal edit API) which failed with "delgriddata is not iterable".
+    // Existing rows (CODE of the actual row, same permission and project, not yet approved by finance) are updated in place and sent
+    // back to HOD (HOD_APPROVAL 0, like the normal Submit does); rows without CODE are new and are inserted as before.
+    async updateEstimateTravel(data) {
+        const tranNo = Number(data?.TRAN_NO);
+        const permId = Number(data?.TRAVEL_PERMISSION_ID);
+        if (!Number.isFinite(tranNo) || !Number.isFinite(permId) || !Array.isArray(data?.array)) {
+            throw new BadRequestException('TRAN_NO, TRAVEL_PERMISSION_ID and array are required');
+        }
+        const newRows = [];
+        for (const element of data.array) {
+            const rowCode = Number(element?.CODE);
+            const existing = Number.isFinite(rowCode) && element?.CODE !== null && element?.CODE !== ''
+                ? await this.ASACTUALTRAVELESTIMATERepository.findOne({ where: { CODE: rowCode, TRAN_NO: tranNo, TRAVEL_PERMISSION_ID: permId } })
+                : null;
+            if (!existing) { newRows.push({ ...element, Document: element?.Document || [] }); continue; }
+            if (Number(existing.IS_APPROVED_FINANCE) === 1) { continue; } // already approved by finance: never changed
+            await this.ASACTUALTRAVELESTIMATERepository.update({ CODE: existing.CODE }, {
+                TRAVEL_FROM: element.TRAVEL_FROM,
+                TRAVEL_TO: element.TRAVEL_TO,
+                TRAVEL_MODE_ID: element.TRAVEL_MODE_ID,
+                TRAVEL_MODE_NAME: element.TRAVEL_MODE_NAME,
+                ACTUAL_EXPENDITURE: element.ACTUAL_EXPENDITURE,
+                TRAVEL_START_DATE: element.TRAVEL_START_DATE,
+                TRAVEL_END_DATE: element.TRAVEL_END_DATE,
+                COMMENT: element.COMMENT,
+                STATUS_CODE: 0,
+                HOD_APPROVAL: 0,
+                IS_APPROVED_FINANCE: 0,
+                USER_NAME: data.USER_NAME,
+            } as any);
+            // new base64 documents only (existing attachments are kept)
+            for (const docElement of (element.Document || [])) {
+                for (const [key, value] of Object.entries(docElement || {})) {
+                    const matches = value ? value.toString().match(/^data:(.+);base64,(.+)$/) : null;
+                    if (!matches || matches.length !== 3) { continue; }
+                    if (!fs.existsSync(`upload/${tranNo}`)) { fs.mkdirSync(`upload/${tranNo}`, { recursive: true }); }
+                    const mimeType = value.toString().match(/[^:]\w+\/[\w-+\d.]+(?=;|,)/)[0].split('/');
+                    const file_path = `upload/${tranNo}/${uniqueFileId()}.${mimeType[1]}`;
+                    await fs.promises.writeFile(file_path, Buffer.from(matches[2], 'base64'));
+                    const document = new ASACTUALTRAVELESTIMATEATTACH();
+                    document['TRAN_NO'] = tranNo;
+                    document['DOC_CODE'] = Number(key);
+                    document['ATTACH_PATH'] = file_path;
+                    document['STATUS_CODE'] = 0;
+                    document['USER_NAME'] = data.USER_NAME;
+                    await this.ASACTUALTRAVELESTIMATEATTACHRepository.insert(document);
+                }
+            }
+        }
+        if (newRows.length) {
+            await this.insertEstimateTravel({ ...data, array: newRows });
+        }
+        return true;
     }
 
     async getChannelApproveData(resdata) {
@@ -1264,6 +1328,7 @@ export class TravelService {
                     if (!existingActual) {
                         const actual = new ASACTUALTRAVELESTIMATE();
                         actual['TRAN_NO'] = data.TRAN_NO;
+                        actual['PROJECT_YEAR'] = recordYear(reqItem); // NEW: same project year as the request
                         actual['TRAVEL_PERMISSION_ID'] = data.CODE;
                         actual['DATE'] = reqItem.TRAVEL_START_DATE || new Date().toISOString();
                         actual['TRAVEL_FROM'] = reqItem.TRAVEL_FROM;
