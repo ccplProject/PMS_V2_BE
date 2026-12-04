@@ -31,6 +31,7 @@ import { LETTERIDWISEEXPENDITURE } from 'src/entity/LETTERIDWISEEXPENDITURE.enti
 import { EXPENDITURECONTENTMASTER } from 'src/entity/EXPENDITURECONTENTMASTER.entity';
 import { TRNPMSPROPOSALFUNDINGAGENCIES } from 'src/entity/TRNPMSPROPOSALFUNDINGAGENCIES.entity';
 import { ASACTUALTRAVELESTIMATE } from 'src/entity/ASACTUALTRAVELESTIMATE.entity';
+import { recordYear } from 'src/utility/project-year.util';
 import { ASACTUALITEMPURCHASE } from 'src/entity/ASACTUALITEMPURCHASE.entity';
 
 // document generation injection
@@ -639,7 +640,14 @@ export class UserDefinationService {
 
   /** render the project's own saved letter text (DB) if it exists, else the default .ejs template */
   private async renderLetterHtml(saved: string | undefined, templateFile: string, data: any): Promise<string> {
-    const tpl = saved && String(saved).trim() ? String(saved) : fs.readFileSync(path.resolve(__dirname, templateFile), 'utf8');
+    let tpl = saved && String(saved).trim() ? String(saved) : fs.readFileSync(path.resolve(__dirname, templateFile), 'utf8');
+    if (saved && String(saved).trim()) {
+      // NEW: the text saved per project is an old copy of the template with the scheme name and the university letter number/date typed in
+      // (RESEARCH INITIATION SCHEME, "SU/C&U.D. Section/23/171 dated 15 May 2018"). Those fixed words are replaced by the project's own values.
+      tpl = tpl
+        .replace(/RESEARCH\s+INITI?ATION\s+SCHEME/gi, '<%= object.schemeName || "RESEARCH INITIATION SCHEME" %>')
+        .replace(/SU\/C&(?:amp;)?U\.D\.(?:\s|&nbsp;)*Section\/23\/171(?:\s|&nbsp;)*dated(?:\s|&nbsp;)*15(?:\s|&nbsp;)*May(?:\s|&nbsp;)*2018/gi, '<%= object.outwordNo %> dated <%= object.startdate %>');
+    }
     try {
       return await ejs.render(tpl, data);
     } catch (e) {
@@ -668,6 +676,32 @@ export class UserDefinationService {
     }
   }
 
+  /** NEW: sanction date, project start date and the period of expenditure of a project year, as printed on the UC / statement.
+   *  The project's own dates are used when they are filled; otherwise the sanction letter date / first payment date; year 2 starts one year later. */
+  private async projectDates(project: any, tranNo: any, yearNo: number): Promise<{ sanction: string; start: string; from: string; to: string }> {
+    const fmt = (d: any) => { const m = moment(d, ['YYYY-MM-DD', 'DD/MM/YYYY', 'DD-MM-YYYY', moment.ISO_8601], true); return m.isValid() ? m : null; };
+    let sanction: any = fmt(project && project.SANCTION_DATE);
+    let start: any = fmt(project && project.PROJECT_START_DATE);
+    try {
+      if (!sanction || !start) {
+        const fa: any = await this.fundingAgencyRepository.manager.getRepository('TRNPMSPROPOSALFUNDINGAGENCIES').findOne({ where: { TRAN_NO: tranNo } as any, order: { CODE: 'ASC' } as any });
+        const faDate = fa && (fmt(fa.DATE) || (fa.SYSADD_DATETIME ? moment(fa.SYSADD_DATETIME) : null));
+        sanction = sanction || faDate;
+        start = start || faDate;
+      }
+      if (!start) {
+        const pay: any = await this.projectPaymentRepository.findOne({ where: { TRAN_NO: tranNo } as any, order: { CODE: 'ASC' } as any });
+        if (pay && pay.SYSADD_DATETIME) start = moment(pay.SYSADD_DATETIME);
+      }
+    } catch (e) { /* dates stay empty */ }
+    start = start || sanction;
+    const show = (m: any) => (m ? m.format('DD MMM YYYY') : '');
+    if (!start) return { sanction: show(sanction), start: '', from: '', to: '' };
+    const from = moment(start).add(yearNo === 2 ? 12 : 0, 'months');
+    const to = moment(from).add(12, 'months').subtract(1, 'days');
+    return { sanction: show(sanction), start: show(start), from: show(from), to: show(to) };
+  }
+
   /** Indian digit grouping for amounts printed on the PDFs: 1234567.5 -> 12,34,567.50 (text is returned unchanged) */
   private inrFmt(v: any): any {
     if (v === null || v === undefined || String(v).trim() === '') { return v; }
@@ -675,11 +709,14 @@ export class UserDefinationService {
     return isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v;
   }
 
-  private needPayment(rows: any[], tranNo: any, yearNo: number) {
+  private needPayment(rows: any[], tranNo: any, yearNo: number, yearFund = 0) {
     if (!rows || !rows.length) {
       throw new BadRequestException('No payment receipt is marked for project ' + tranNo + ' yet. Mark the payment first, then generate the certificate.');
     }
     // second year -> second receipt if there is one, otherwise the latest; first year -> first receipt (as before)
+    // NEW: no second receipt marked yet -> the year-2 fund is the year-2 sanction (incl. carry-forward). The year-1 receipt (125,000) was
+    // printed as "received" on the 2nd-year certificate.
+    if (yearNo === 2 && !rows[1] && yearFund > 0) { return { ...rows[rows.length - 1], DEPOSIT_AMOUNT: yearFund }; }
     return yearNo === 2 ? (rows[1] || rows[rows.length - 1]) : rows[0];
   }
 
@@ -761,6 +798,10 @@ export class UserDefinationService {
       }
     });
 
+    // NEW: the UC of a year shows the expenditure of THAT project year (it used to add every year together, so the 2nd-year UC repeated year 1)
+    asActualTravel = asActualTravel.filter(r => recordYear(r) === yearNo);
+    asActualItem = asActualItem.filter(r => recordYear(r) === yearNo);
+
     if (asActualTravel.length != 0 || asActualItem.length != 0) {
 
       let res = 0;
@@ -818,7 +859,9 @@ export class UserDefinationService {
 
     // ---------------- AMOUNT IN WORDS ----------------
 
-    const payRow = this.needPayment(projectrecpayment, data1.tran_no, yearNo);
+    const yearFund = (await this.sanctionBudgetRepository.find({ where: { TRAN_NO: data1.tran_no, PROJECT_YEAR: yearNo } as any }))
+      .reduce((a: number, r: any) => a + (Number(r.ITEM_SANC_COST) || 0), 0);
+    const payRow = this.needPayment(projectrecpayment, data1.tran_no, yearNo, yearFund);   // NEW: year-2 fund when no second receipt exists
     if (!project.length) { throw new BadRequestException('Project ' + data1.tran_no + ' was not found'); }
     var output = convertRupeesIntoWords(ucAmount);
 
@@ -858,7 +901,7 @@ export class UserDefinationService {
 
         // NEW: the letter text uses these two but they were never supplied (printed blank)
         outwordNo: await this.outwardNoFor(data1.tran_no, yearNo),
-        startdate: project[0].SANCTION_DATE || '',
+        startdate: (await this.projectDates(project[0], data1.tran_no, yearNo)).sanction || project[0].SANCTION_DATE || '',   // NEW: falls back to the sanction letter date
         year: yearNo === 2 ? 'Second Year' : 'First Year'
       },
 
@@ -940,7 +983,9 @@ export class UserDefinationService {
       res = 0
     }
 
-    const payRow = this.needPayment(projectrecpayment, data1.tran_no, yearNo);
+    const yearFund = (await this.sanctionBudgetRepository.find({ where: { TRAN_NO: data1.tran_no, PROJECT_YEAR: yearNo } as any }))
+      .reduce((a: number, r: any) => a + (Number(r.ITEM_SANC_COST) || 0), 0);
+    const payRow = this.needPayment(projectrecpayment, data1.tran_no, yearNo, yearFund);
     if (!project.length) { throw new BadRequestException('Project ' + data1.tran_no + ' was not found'); }
     var output = convertRupeesIntoWords(res);
     var output1 = convertRupeesIntoWords(Number(payRow.DEPOSIT_AMOUNT));
@@ -954,7 +999,11 @@ export class UserDefinationService {
     // NEW: only finance-approved actual expenses count (the UC already did this; the statement counted every row and so disagreed)
     const approvedOnly = (x: any) => Number(x.IS_APPROVED_FINANCE) === 1
     let TotExpcount = 0
+    // NEW: the statement of a year covers only that project year's budget rows and expenses (it used to mix year 1 and year 2)
     datanew.forEach(element => {
+      element.estTravelTranNo = (element.estTravelTranNo || []).filter(x => recordYear(x) === yearNo)
+      element.ItemPurTranNo = (element.ItemPurTranNo || []).filter(x => recordYear(x) === yearNo)
+      element.proposedBudget = (element.proposedBudget || []).filter(x => recordYear(x) === yearNo)
       let res = []
       let element1 = {}
       element.estTravelTranNo.filter(approvedOnly).forEach(ele => {
@@ -971,7 +1020,10 @@ export class UserDefinationService {
         let ele1 = {}
         let TotHeadCount = 0
         element.estTravelTranNo.filter(approvedOnly).forEach(value => {
-          if (ele.ITEM_SUB_HEAD_CODE == value.ITEM_SUB_HEAD_CODE) {
+          // NEW: travel expenses created automatically at final approval carry no sub-head, so they never matched the Travel budget row
+          // (travel showed 0 spent). A travel expense without a sub-head belongs to the Travel head (3).
+          if (ele.ITEM_SUB_HEAD_CODE == value.ITEM_SUB_HEAD_CODE ||
+            (Number(ele.ITEM_HEAD_CODE) === 3 && (value.ITEM_SUB_HEAD_CODE === null || value.ITEM_SUB_HEAD_CODE === undefined || (value.ITEM_SUB_HEAD_CODE as any) === ''))) {
             TotHeadCount = TotHeadCount + Number(value.ACTUAL_EXPENDITURE)
           }
 
@@ -981,7 +1033,11 @@ export class UserDefinationService {
             TotHeadCount = TotHeadCount + Number(value.ITEM_COST)
           }
         })
-        let cost = Number(ele['ITEM_COST'])
+        // NEW: 'Sanctioned amount' = the sanction row of THIS year and sub-head (year 2 includes the carry-forward from year 1). It used the
+        // proposed amount, so year 2 showed negative balances although the carry-forward had been added.
+        const sancRow = [...(result1 || [])].filter((r: any) => r.ITEM_SUB_HEAD_CODE == ele.ITEM_SUB_HEAD_CODE).sort((a: any, b: any) => Number(a.CODE) - Number(b.CODE)).pop()
+        let cost = sancRow && sancRow.ITEM_SANC_COST !== null && sancRow.ITEM_SANC_COST !== undefined && String(sancRow.ITEM_SANC_COST).trim() !== '' && Number.isFinite(Number(String(sancRow.ITEM_SANC_COST).replace(/,/g, ''))) ? Number(String(sancRow.ITEM_SANC_COST).replace(/,/g, '')) : Number(ele['ITEM_COST'])
+        ele['ITEM_COST'] = String(cost)
         let totalcost = TotHeadCount
         let subs = cost - totalcost
         var number = TotHeadCount;
@@ -994,6 +1050,9 @@ export class UserDefinationService {
         ele1['TotHeadCount'] = ele['TotHeadCount']
         ele1['TmpTotHeadCount'] = number
         ele1['sub'] = this.inrFmt(subs)
+        // NEW: plain numbers for the totals (ITEM_COST / sub above are already formatted text like "30,000.00", and Number() of that is NaN)
+        ele1['RawCost'] = cost
+        ele1['RawSub'] = subs
 
         res.push(ele1)
 
@@ -1005,9 +1064,9 @@ export class UserDefinationService {
       let tot_sub = 0
 
       res.forEach(element => {
-        cost_tot = Number(cost_tot) + Number(element.ITEM_COST)
+        cost_tot = Number(cost_tot) + Number(element['RawCost'])
         tot_TotHeadCount = Number(tot_TotHeadCount) + Number(element.TmpTotHeadCount)
-        tot_sub = Number(tot_sub) + Number(element.sub)
+        tot_sub = Number(tot_sub) + Number(element['RawSub'])
       });
       element1['Expenses'] = (Exp) + '.00'
       element1['BUDGET'] = res
@@ -1038,9 +1097,15 @@ export class UserDefinationService {
         "receivedword": output1,
         "projectName": project[0].PROJECT_NAME,
         "outwordNo": await this.outwardNoFor(data1.tran_no, yearNo),
-        "startdate": project[0].SANCTION_DATE,
-        "projectstartdate": project[0].PROJECT_START_DATE,
+        "startdate": (await this.projectDates(project[0], data1.tran_no, yearNo)).sanction || project[0].SANCTION_DATE,
+        "projectstartdate": (await this.projectDates(project[0], data1.tran_no, yearNo)).start || project[0].PROJECT_START_DATE,
+        // NEW: the template printed these two but they were never supplied (blank 'Period of Expenditure: From  to')
+        "from_date": (await this.projectDates(project[0], data1.tran_no, yearNo)).from,
+        "to_date": (await this.projectDates(project[0], data1.tran_no, yearNo)).to,
+        // NEW: scheme of THIS project (the header said RESEARCH INITIATION SCHEME for every scheme)
+        "schemeName": ((datanew && datanew[0] && (datanew[0] as any).scheme && (datanew[0] as any).scheme.NAME) || ''),
         "year": financeYear,
+        "yearName": yearNo === 2 ? 'Second Year' : 'First Year',   // NEW: the header said 'First Year' also for year 2
         // "outwordNo":projectOutword[0].OUTWARD_NUMBER
       },
       object1: {

@@ -26,7 +26,7 @@ async function bootstrap() {
     // OLD: origin: "*"
     origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map(x => x.trim()) : "*"
   });
-  await app.listen(8081);
+  await app.listen(Number(process.env.PORT) || 8081);   // NEW: PORT can be overridden (default unchanged)
 
 }
 bootstrap();

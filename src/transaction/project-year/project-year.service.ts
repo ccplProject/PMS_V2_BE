@@ -105,7 +105,8 @@ export class ProjectYearService {
       const rows = itemActs.filter(a => Number(a.ITEM_PURCHASE_PERMISSION_ID) === Number(r.CODE));
       return rows.length === 0 || rows.some(a => !approved(a));
     }).length;
-    const travelInApproval = plans.filter(p => Number(p.STATUS_CODE) === 0).length;
+    // NEW: a travel request the HOD rejected keeps STATUS 0 but is not in the approval chain any more (it waits for the PI); it must not block closing the year
+    const travelInApproval = plans.filter(p => Number(p.STATUS_CODE) === 0 && Number(p.HOD_APPROVAL) !== 2).length;
     const travelBillsPending = plans.filter(p => Number(p.STATUS_CODE) === 1).filter(p => {
       const rows = travelActs.filter(a => Number(a.TRAVEL_PERMISSION_ID) === Number(p.CODE));
       return rows.length === 0 || rows.some(a => !approved(a));
@@ -208,14 +209,9 @@ export class ProjectYearService {
           }) as any);
         }
       }
-      if (totalCarry > 0) {
-        const amtRepo = m.getRepository(SANCTIONAMOUNT);
-        const y2 = (await amtRepo.find({ where: { TRAN_NO: tranNo }, order: { CODE: 'ASC' } })).filter(a => recordYear(a) >= 2);
-        if (y2.length) {
-          const a = y2[y2.length - 1];
-          await amtRepo.update({ CODE: a.CODE }, { SANCTION_YEAR_AMOUNT: money(num(a.SANCTION_YEAR_AMOUNT) + totalCarry) } as any);
-        }
-      }
+      // NOTE: SANCTION_YEAR_AMOUNT (what the funding agency sanctioned / pays) is NOT increased by the carry-forward. The carry-forward is the
+      // project's own unspent money, already added to the head budget rows above. Adding it here made the project look as if more money had to be
+      // received than the agency sanctioned (Finance Process list never cleared, completion check 'payments received' could never be true).
       await m.getRepository(TRNPMSPROPOSAL).update({ TRAN_NO: tranNo }, { PROJECT_YEAR: 2 } as any);
     });
     return { closed: true, TRAN_NO: tranNo, PROJECT_YEAR: 2, TOTAL_CARRY_FORWARD: p.TOTAL_CARRY_FORWARD };

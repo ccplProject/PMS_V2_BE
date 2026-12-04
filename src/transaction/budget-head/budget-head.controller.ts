@@ -14,6 +14,27 @@ import { Pagination2 } from './proposal-pagination/pagination';
 export class BudgetHeadController {
     constructor(private formService: BudgetHeadService) { }
 
+    // Admin configuration: scheme -> default budget head (Recurring / Non Recurring)
+    @Get('/schemeBudgetHeads')
+    getSchemeBudgetHeads() {
+        return this.formService.getSchemeBudgetHeads()
+    }
+
+    @Get('/schemeBudgetHeadDefaults/:schemeCode')
+    getSchemeBudgetHeadDefaults(@Param('schemeCode') schemeCode: string) {
+        return this.formService.getSchemeBudgetHeadDefaults(schemeCode)
+    }
+
+    @Post('/schemeBudgetHead')
+    saveSchemeBudgetHead(@Body() data) {
+        return this.formService.saveSchemeBudgetHead(data)
+    }
+
+    @Post('/schemeBudgetHead/delete')
+    deleteSchemeBudgetHead(@Body() data) {
+        return this.formService.deleteSchemeBudgetHead(data?.CODE)
+    }
+
     @Post('/insertBudget')
     insertBudget(@Request() request, @Body() data) {
         return this.formService.insertBudget(data)

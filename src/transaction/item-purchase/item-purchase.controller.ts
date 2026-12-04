@@ -33,6 +33,16 @@ export class ItemPurchaseController {
         });
     }
 
+    @Post('/statusOneFinance')
+    async financeActualPending(@Request() request, @Body() dataTableParameters: PaginationDto
+    ): Promise<Pagination<any>> {
+        return await this.service.financeActualPending({
+            limit: Object.prototype.hasOwnProperty.call(request.query, 'limit') ? request.query.limit : dataTableParameters.length,
+            page: Object.prototype.hasOwnProperty.call(request.query, 'page') ? request.query.page : dataTableParameters.start,
+            filterData: dataTableParameters.filterData,
+        });
+    }
+
     @Post('/statusOneAS')
     async statusCodeOneDataAS(@Request() request, @Body() dataTableParameters: PaginationDto
     ): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION>> {

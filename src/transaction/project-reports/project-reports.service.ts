@@ -12,6 +12,7 @@ import { PROGRESSREPORTFINAL } from '../../entity/PROGRESSREPORTFINAL.entity';
 import { TRNPMSPROPOSAL } from '../../entity/TRNPMSPROPOSAL.entity';
 import { evaluateCompletionReadiness } from '../../utility/completion-readiness.util';
 import * as fs from 'fs';
+import { loadRelationsOneByOne } from 'src/utility/relation-loader';
 
 @Injectable()
 export class ProjectReportsService {
@@ -50,6 +51,20 @@ export class ProjectReportsService {
         'finalReportAttachTran',
         'finalReportAttachTran.finalReportAttachDoc',
     ];
+
+    // NEW: the 22 relations used to be joined in ONE query (rows multiply -> "JavaScript heap out of memory" for busy projects).
+    // They are now read one relation at a time; the objects have the same shape.
+    private async findProposals(where: any): Promise<any[]> {
+        const light = ['tranType', 'department', 'scheme', 'funAjency'];
+        const data: any[] = await this.proposalRepository.find({ where, relations: light, order: { TRAN_NO: 'DESC' } });
+        await loadRelationsOneByOne(this.proposalRepository, data, this.proposalRelations.filter(r => !light.includes(r)));
+        return data;
+    }
+
+    private async findProposal(where: any): Promise<any> {
+        const rows = await this.findProposals(where);
+        return rows.length ? rows[0] : undefined;
+    }
 
     private numVal(v: any): number {
         const n = Number(String(v ?? '0').replace(/,/g, ''));
@@ -128,10 +143,7 @@ export class ProjectReportsService {
     }
 
     async getProjectCompletionStatus(tranNo: number) {
-        const proposal = await this.proposalRepository.findOne({
-            where: { TRAN_NO: Number(tranNo) },
-            relations: this.proposalRelations,
-        });
+        const proposal = await this.findProposal({ TRAN_NO: Number(tranNo) });
         if (!proposal) {
             throw new NotFoundException(`Project ${tranNo} not found`);
         }
@@ -189,11 +201,7 @@ export class ProjectReportsService {
             where.DEPT_CODE = Number(filters.deptCode);
         }
 
-        const proposals = await this.proposalRepository.find({
-            where,
-            relations: this.proposalRelations,
-            order: { TRAN_NO: 'DESC' },
-        });
+        const proposals = await this.findProposals(where);
 
         return proposals.map((p: any) => {
             const readiness = this.evaluateCompletionReadiness(p);
@@ -338,10 +346,7 @@ export class ProjectReportsService {
             throw new BadRequestException('Project Transaction Number (TRAN_NO) is required.');
         }
 
-        const proposal = await this.proposalRepository.findOne({
-            where: { TRAN_NO: tranNo },
-            relations: this.proposalRelations,
-        });
+        const proposal = await this.findProposal({ TRAN_NO: tranNo });
         if (!proposal) {
             throw new NotFoundException(`Project ${tranNo} not found.`);
         }

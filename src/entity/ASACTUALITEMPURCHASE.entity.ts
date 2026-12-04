@@ -141,10 +141,7 @@ export class ASACTUALITEMPURCHASE {
     PROJECT_YEAR: number
 
 
-    @OneToMany(() => ASACTUALITEMPURCHASEATTACH, itemPurAttach => itemPurAttach.itemPurAttach, {
-        cascade: ["insert", "update"]
-    })
-    itemPurAttach: ASACTUALITEMPURCHASEATTACH[];
+    // NEW: the itemPurAttach relation was removed (it forced a wrong foreign key: attach.TRAN_NO -> this table's CODE); it was not used anywhere
 
 
 }

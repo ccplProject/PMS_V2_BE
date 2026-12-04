@@ -2,7 +2,7 @@ import { uniqueFileId } from '../../common/unique-file-id';
 import { Inject, Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { TRNPMSPROPOSALPSANCTIONBUDGET } from 'src/entity/TRNPMSPROPOSALPSANCTIONBUDGET.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThan, Repository } from 'typeorm';
+import { IsNull, MoreThan, Not, Repository } from 'typeorm';
 import * as fs from 'fs';
 import { PaginationOptionsInterface } from 'src/pagination/pagination.option.interface';
 import { Pagination } from './item-pagination/pagination';
@@ -19,7 +19,7 @@ import { MSTEMPROLEDEFINE } from 'src/entity/MSTEMPROLEDEFINE.entity';
 import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
 import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
 import { assertProjectYearNotPassed } from 'src/utility/project-lock.util';
-import { currentProjectYear, projectYearOf, recordYear } from 'src/utility/project-year.util';
+import { assertYearOpen, currentProjectYear, projectYearOf, recordYear } from 'src/utility/project-year.util';
 var path = require('path');
 const ejs = require('ejs');
 @Injectable()
@@ -153,18 +153,40 @@ export class ItemPurchaseService {
         });
     }
 
-    async hodasdata1(options: PaginationOptionsInterface,): Promise<Pagination<REQUESTITEMPURCHASEPERMISSION[]>> {
-        var object = {}
-        object['STATUS_CODE'] = 0
-        const [data, recordsTotal] = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findAndCount({
-            relations: ['itemTran', 'itemCode', 'itemSubCode', 'itemPurMode', 'itemTran.tranType', 'itemTran.department', 'itemTran.scheme', 'itemTran.funAjency'],
+    async hodasdata1(options: PaginationOptionsInterface,): Promise<Pagination<any>> {
+        const [rows, recordsTotal] = await this.ASACTUALITEMPURCHASERepository.findAndCount({
+            relations: ['ItemPurTranNo', 'ItemPurTranNo.tranType', 'ItemPurTranNo.department', 'ItemPurTranNo.scheme', 'ItemPurTranNo.funAjency', 'ItemPermission'],
             take: options.limit,
             skip: options.page,
-            where: object,
+            // OLD: where: { HOD_APPROVAL: 0 },
+            // NEW: drafts (STATUS_CODE 9 = auto-created, the PI has not submitted the bill yet) must not appear in the HOD list
+            where: [{ HOD_APPROVAL: 0, STATUS_CODE: Not(9) }, { HOD_APPROVAL: 0, STATUS_CODE: IsNull() }],
             order: { CODE: 'DESC' }
         });
-        return new Pagination<REQUESTITEMPURCHASEPERMISSION[]>({
-            data,
+        const data = rows.map(row => ({
+            ...row,
+            itemTran: row.ItemPurTranNo,
+        }));
+        return new Pagination<any>({
+            data: data as any,
+            recordsTotal,
+        });
+    }
+
+    async financeActualPending(options: PaginationOptionsInterface): Promise<Pagination<any>> {
+        const [rows, recordsTotal] = await this.ASACTUALITEMPURCHASERepository.findAndCount({
+            relations: ['ItemPurTranNo', 'ItemPurTranNo.tranType', 'ItemPurTranNo.department', 'ItemPurTranNo.scheme', 'ItemPurTranNo.funAjency', 'ItemPermission'],
+            take: options.limit,
+            skip: options.page,
+            where: { HOD_APPROVAL: 1 },
+            order: { CODE: 'DESC' }
+        });
+        const data = rows.map(row => ({
+            ...row,
+            itemTran: row.ItemPurTranNo,
+        }));
+        return new Pagination<any>({
+            data: data as any,
             recordsTotal,
         });
     }
@@ -435,10 +457,14 @@ export class ItemPurchaseService {
                     asking.set(subCode, (asking.get(subCode) || 0) + Number(t.ITEM_COST || 0));
                 }
             });
-            const requests = await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: tranNo } });
-            const actuals = await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: tranNo } });
+            // NEW: sanction rows are stored per PROJECT year ('1' / '2'); the old financial-year lookup ('2026-2027') found nothing, so the check never ran.
+            // Project year first, old financial-year lookup as the fallback; only this year's requests count, rejected ones do not.
+            const projYear = await currentProjectYear(this.proposalRepository, tranNo);
+            const requests = (await this.REQUESTITEMPURCHASEPERMISSIONRepository.find({ where: { TRAN_NO: tranNo } })).filter(r => recordYear(r) === projYear && Number(r.HOD_APPROVAL) !== 2);
+            const actuals = (await this.ASACTUALITEMPURCHASERepository.find({ where: { TRAN_NO: tranNo } })).filter(a => recordYear(a) === projYear && Number(a.STATUS_CODE) !== 9);
             for (const [sub, ask] of asking) {
-                const rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: tranNo, ITEM_SUB_HEAD_CODE: sub, YEAR: fy } });
+                let rows = (await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: tranNo, ITEM_SUB_HEAD_CODE: sub }, order: { CODE: 'ASC' } })).filter(r => recordYear(r) === projYear);
+                if (!rows.length) rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: tranNo, ITEM_SUB_HEAD_CODE: sub, YEAR: fy } });
                 if (!rows.length) continue;
                 const sanctioned = Number(rows[rows.length - 1].ITEM_SANC_COST || 0);
                 let spent = 0;
@@ -578,6 +604,16 @@ export class ItemPurchaseService {
 
     async update(data) {
         const tranNo = this.parseOptionalInt(data?.TRAN_NO);
+        // NEW: records of a closed project year are frozen
+        if (tranNo !== null && Array.isArray(data?.TravelData)) {
+            const cy = await currentProjectYear(this.proposalRepository, tranNo);
+            for (const el of data.TravelData) {
+                const c = this.parseOptionalInt(el?.CODE);
+                if (c === null) continue;
+                const row = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findOne({ where: { CODE: c } });
+                if (row) assertYearOpen(recordYear(row), cy);
+            }
+        }
         if (Array.isArray(data.TravelData)) {
             await Promise.all((data.TravelData).map(async (element) => {
                 let item = new REQUESTITEMPURCHASEPERMISSION()
@@ -960,6 +996,11 @@ export class ItemPurchaseService {
             // this._MailService.sendMail(ejsData, data.SENDER_EMAIL, userdata.employeeid['EMAIL'])
 
         } else {
+            // NEW: a request that is already fully approved cannot be approved again by a higher authority (it used to be re-opened as pending)
+            const curReq = await this.REQUESTITEMPURCHASEPERMISSIONRepository.findOne({ where: { CODE: data.CODE } });
+            if (curReq && Number(curReq.STATUS_CODE) === 1) {
+                throw new BadRequestException('This request is already fully approved.');
+            }
             let addData = await this.checkChannelRepository.findOne({
                 where: {
                     TRAN_NO: data.TRAN_NO,
@@ -1389,6 +1430,17 @@ export class ItemPurchaseService {
         });
     }
 
+    // NEW: the PI grid adds a NEW row (no actual row code) while the auto-created draft (STATUS_CODE 9) of the same permission already
+    // exists. That used to create a second row and leave the draft behind (the HOD then saw 2-3 rows for one request). The first new
+    // row of a submission now fills the draft instead.
+    private async findDraftActual(tranNo: number, permissionId: number | null, usedCodes: number[]) {
+        if (permissionId === null) return null;
+        const drafts = await this.ASACTUALITEMPURCHASERepository.find({
+            where: { TRAN_NO: tranNo, ITEM_PURCHASE_PERMISSION_ID: permissionId, STATUS_CODE: 9 }, order: { CODE: 'ASC' }
+        });
+        return drafts.find(d => !usedCodes.includes(d.CODE)) || null;
+    }
+
     async insertItemPurchase(data) {
         const tranNo = this.parseOptionalInt(data?.TRAN_NO);
         if (tranNo === null) {
@@ -1399,6 +1451,7 @@ export class ItemPurchaseService {
         for (const el of (data.TravelData || [])) {
             // NEW: rows that already exist (e.g. auto-created at final approval) are updated below, not duplicate-checked
             if (await this.findExistingActual(el, tranNo, this.parseOptionalInt(data?.CODE))) continue;
+            if (await this.findDraftActual(tranNo, this.parseOptionalInt(data?.CODE), [])) continue; // NEW: a draft will be filled
             const whereClause: any = {
                 TRAN_NO: tranNo,
                 ITEM_PURCHASE_PERMISSION_ID: this.parseOptionalInt(el?.CODE),
@@ -1415,6 +1468,7 @@ export class ItemPurchaseService {
             }
         }
 
+        const usedDrafts: number[] = [];
         for (const travel of (data.TravelData || [])) {
 
             const item = new ASACTUALITEMPURCHASE();
@@ -1437,7 +1491,15 @@ export class ItemPurchaseService {
 
             // OLD: await this.ASACTUALITEMPURCHASERepository.insert(item);
             // NEW: update the existing (auto-created) row instead of inserting a duplicate; STATUS_CODE 0 = submitted by the PI
-            const existingActual = await this.findExistingActual(travel, tranNo, this.parseOptionalInt(data?.CODE));
+            let existingActual = await this.findExistingActual(travel, tranNo, this.parseOptionalInt(data?.CODE));
+            // NEW: no row of its own -> fill the draft of this permission (if any)
+            if (!existingActual) {
+                existingActual = await this.findDraftActual(tranNo, this.parseOptionalInt(data?.CODE), usedDrafts);
+                if (existingActual) usedDrafts.push(existingActual.CODE);
+            }
+            // NEW: an actual purchase that Finance already approved is never changed, and a row of a closed project year is frozen
+            if (existingActual && Number(existingActual.IS_APPROVED_FINANCE) === 1) { continue; }
+            if (existingActual) { assertYearOpen(recordYear(existingActual), await currentProjectYear(this.proposalRepository, tranNo)); }
             if (existingActual) {
                 await this.ASACTUALITEMPURCHASERepository.update({ CODE: existingActual.CODE }, {
                     ITEM_TYPE: item['ITEM_TYPE'],
@@ -1451,6 +1513,10 @@ export class ItemPurchaseService {
                     ITEM_COST: item['ITEM_COST'],
                     COMMENT: item['COMMENT'],
                     STATUS_CODE: 0,
+                    // NEW: a corrected / re-submitted purchase goes through HOD and Finance again (it kept HOD_APPROVAL 1 and the Finance
+                    // rejection (2), so Finance could approve it without the HOD having seen the corrected bill)
+                    HOD_APPROVAL: 0,
+                    IS_APPROVED_FINANCE: 0,
                     USER_NAME: item['USER_NAME'],
                 } as any);
             } else {
@@ -1543,11 +1609,12 @@ export class ItemPurchaseService {
             })
             // OLD: .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
             // NEW: rows still in draft (STATUS_CODE 9 = PI has not submitted the actual purchase yet) cannot be approved
-            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID AND (STATUS_CODE IS NULL OR STATUS_CODE <> 9)", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            // NEW: finance can approve only after the HOD approved the actual purchase (HOD_APPROVAL = 1)
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID AND (STATUS_CODE IS NULL OR STATUS_CODE <> 9) AND HOD_APPROVAL = 1", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
             .execute();
         // NEW: nothing matched -> the screen used to say "approved" although no actual purchase was approved
         // OLD: if (!data1.affected) { throw new BadRequestException('No actual purchase was found for permission ' + data.CODE + ', so nothing was approved'); }
-        if (!data1.affected) { throw new BadRequestException('The PI has not submitted the actual purchase and bills for permission ' + data.CODE + ' yet, so nothing was approved'); }
+        if (!data1.affected) { throw new BadRequestException('The HOD has not approved the actual purchase (or the PI has not submitted it) for permission ' + data.CODE + ' yet, so nothing was approved'); }
         return;
     }
 
@@ -1579,8 +1646,9 @@ export class ItemPurchaseService {
                 FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT
 
             })
-            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
+            .where("ITEM_PURCHASE_PERMISSION_ID = :ITEM_PURCHASE_PERMISSION_ID AND HOD_APPROVAL = 1 AND (STATUS_CODE IS NULL OR STATUS_CODE <> 9)", { ITEM_PURCHASE_PERMISSION_ID: data.CODE })
             .execute();
+        if (!data1.affected) { throw new BadRequestException('The HOD has not approved the actual purchase for permission ' + data.CODE + ' yet, so nothing was rejected'); }
         return;
     }
 

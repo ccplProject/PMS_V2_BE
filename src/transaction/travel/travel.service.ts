@@ -2,7 +2,7 @@ import { uniqueFileId } from '../../common/unique-file-id';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { TRNPMSPROPOSALPSANCTIONBUDGET } from 'src/entity/TRNPMSPROPOSALPSANCTIONBUDGET.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, MoreThan, Repository } from 'typeorm';
+import { Brackets, In, MoreThan, Repository } from 'typeorm';
 import { REQUESTTRAVELPERMISSION } from '../../entity/REQUESTTRAVELPERMISSION.entity'
 import * as fs from 'fs';
 import { REQUESTTRAVELPERMISSIONATTACH } from 'src/entity/REQUESTTRAVELPERMISSIONATTACH.entity';
@@ -22,7 +22,7 @@ import { MailService } from 'src/mail/mail.service';
 import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
 import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
 import { assertProjectYearNotPassed } from 'src/utility/project-lock.util';
-import { currentProjectYear, recordYear } from 'src/utility/project-year.util';
+import { assertYearOpen, currentProjectYear, recordYear } from 'src/utility/project-year.util';
 
 var path = require('path');
 const ejs = require('ejs');
@@ -72,11 +72,18 @@ export class TravelService {
             const fy0 = now.getMonth() > 2 ? y : y - 1;
             const fy = fy0 + '-' + (fy0 + 1);
             const m = this.proposalRepository.manager;
-            const rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: data.TRAN_NO, ITEM_HEAD_CODE: 3, YEAR: fy } });
+            // NEW: sanction rows are stored per PROJECT year ('1' / '2'), so the old financial-year lookup ('2026-2027') found nothing and the check
+            // never ran. Look the Travel head up by the project's current year first; the old financial-year lookup stays as the fallback.
+            const projYear = await currentProjectYear(this.proposalRepository, Number(data.TRAN_NO));
+            let rows = (await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: data.TRAN_NO, ITEM_HEAD_CODE: 3 }, order: { CODE: 'ASC' } })).filter(r => recordYear(r) === projYear);
+            if (!rows.length) rows = await m.getRepository(TRNPMSPROPOSALPSANCTIONBUDGET).find({ where: { TRAN_NO: data.TRAN_NO, ITEM_HEAD_CODE: 3, YEAR: fy } });
             if (!rows.length) return; // nothing sanctioned for travel this year: the screen does not compare either
             const received = Number(rows[rows.length - 1].ITEM_SANC_COST || 0);
-            const requests = await this.REQUESTTRAVELPERMISSIONRepository.find({ where: { TRAN_NO: data.TRAN_NO } });
-            const actuals = await this.ASACTUALTRAVELESTIMATERepository.find({ where: { TRAN_NO: data.TRAN_NO } });
+            // NEW: only this project year, and not the plans that were rejected (STATUS 2 / HOD rejected)
+            const livePlans = new Set((await this.TRAVELPLANAMERepository.find({ where: { TRAN_NO: data.TRAN_NO } }))
+                .filter(p => recordYear(p) === projYear && Number(p.STATUS_CODE) !== 2 && Number(p.HOD_APPROVAL) !== 2).map(p => Number(p.CODE)));
+            const requests = (await this.REQUESTTRAVELPERMISSIONRepository.find({ where: { TRAN_NO: data.TRAN_NO } })).filter(r => livePlans.has(Number(r.TRAVEL_NAME_CODE)));
+            const actuals = (await this.ASACTUALTRAVELESTIMATERepository.find({ where: { TRAN_NO: data.TRAN_NO } })).filter(a => recordYear(a) === projYear);
             const actualByPlan = new Map<number, number>();
             actuals.forEach(a => actualByPlan.set(Number(a.TRAVEL_PERMISSION_ID), (actualByPlan.get(Number(a.TRAVEL_PERMISSION_ID)) || 0) + Number(a.ACTUAL_EXPENDITURE || 0)));
             const approxByPlan = new Map<number, number>();
@@ -160,7 +167,8 @@ export class TravelService {
             travel['TRAVEL_TO'] = element.TRAVEL_TO
             for (let i = 0; i <= element.TRAVEL_MODE_ID.length - 1; i++) {
                 mode.push(`${(element.TRAVEL_MODE_ID[i].CODE)}`)
-                modeName.push(element.TRAVEL_MODE_NAME[i].NAME)
+                // NEW: name list can be shorter than the id list / missing -> fall back to the id entry's own NAME instead of crashing
+                modeName.push(element.TRAVEL_MODE_NAME?.[i]?.NAME ?? element.TRAVEL_MODE_ID[i]?.NAME ?? '')
             }
             travel['TRAVEL_MODE_ID'] = mode.toString()
             travel['TRAVEL_MODE_NAME'] = modeName.toString()
@@ -233,9 +241,9 @@ export class TravelService {
         const data1 = {
             object: {
                 "projectName": data.PROJECT_NAME,
-                "fundingAgencyName": funding.NAME,
+                "fundingAgencyName": funding?.NAME, // NEW: ?. (the screen sends no agency / department, so this used to throw -> HTTP 500 after the data was saved)
                 "piname": data.SHORT_NAME,
-                "deptName": department.NAME,
+                "deptName": department?.NAME,
             },
         };
 
@@ -250,15 +258,20 @@ export class TravelService {
     }
 
     async updatetravel(data) {
+        // NEW: a travel request of a closed project year is frozen
+        if (data?.TRAN_NO && data?.CODE) {
+            const plan = await this.TRAVELPLANAMERepository.findOne({ where: { CODE: Number(data.CODE) } });
+            if (plan) assertYearOpen(recordYear(plan), await currentProjectYear(this.proposalRepository, Number(data.TRAN_NO)));
+        }
 
         let mode = []
         let modeName = []
         // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-        await Promise.all((data.delgriddata).map(async element => {
+        await Promise.all((data.delgriddata || []).map(async element => {
             if (element.CODE != undefined || element.CODE != null) {
 
                 // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
-                await Promise.all((element.travelAttach).map(async ele => {
+                await Promise.all((element.travelAttach || []).map(async ele => {
                     let result1 = await this.REQUESTTRAVELPERMISSIONATTACHRepository.delete({ CODE: ele.CODE });
 
                 }));
@@ -274,7 +287,9 @@ export class TravelService {
         travelName['CHANNEL_APPROVAL_ALLOCATION'] = 0
         travelName['HOD_APPROVAL'] = 0
         travelName['DEPARTMENT_TABLE_ALLOCATION_STATUS'] = 0
-        let travelPermissionName = await this.TRAVELPLANAMERepository.update(data.TRAN_NO, travelName)
+        // NEW: the plan row is identified by its own CODE. It used update(data.TRAN_NO, ...), i.e. it reset the plan whose CODE happens to equal
+        // the project number (another project's request!) and left this one untouched. Old behaviour stays only when no plan CODE is sent.
+        let travelPermissionName = await this.TRAVELPLANAMERepository.update(data.CODE !== undefined && data.CODE !== null && data.CODE !== '' ? Number(data.CODE) : data.TRAN_NO, travelName)
 
         // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
         await Promise.all((data.TravelData).map(async (element) => {
@@ -284,12 +299,19 @@ export class TravelService {
             travel['EMP_CODE'] = data.EMP_CODE
             travel['TRAVEL_FROM'] = element.TRAVEL_FROM
             travel['TRAVEL_TO'] = element.TRAVEL_TO
-            for (let i = 0; i <= element.TRAVEL_MODE_ID.length - 1; i++) {
-                mode.push(`${(element.TRAVEL_MODE_ID[i].CODE)}`)
-                modeName.push(element.TRAVEL_MODE_NAME[i].NAME)
+            // NEW: a row that comes back from the database has its modes as plain text ("8" / "BUS"), not as a list of {CODE, NAME}. Walking that
+            // text character by character produced garbage ("undefined,undefined" / ",,,,"), so plain text is kept as it is.
+            if (Array.isArray(element.TRAVEL_MODE_ID)) {
+                for (let i = 0; i <= element.TRAVEL_MODE_ID.length - 1; i++) {
+                    mode.push(`${(element.TRAVEL_MODE_ID[i].CODE)}`)
+                    modeName.push(element.TRAVEL_MODE_NAME?.[i]?.NAME ?? element.TRAVEL_MODE_ID[i]?.NAME ?? '')
+                }
+                travel['TRAVEL_MODE_ID'] = mode.toString()
+                travel['TRAVEL_MODE_NAME'] = modeName.toString()
+            } else {
+                if (element.TRAVEL_MODE_ID !== undefined && element.TRAVEL_MODE_ID !== null) travel['TRAVEL_MODE_ID'] = String(element.TRAVEL_MODE_ID)
+                if (element.TRAVEL_MODE_NAME !== undefined && element.TRAVEL_MODE_NAME !== null) travel['TRAVEL_MODE_NAME'] = String(element.TRAVEL_MODE_NAME)
             }
-            travel['TRAVEL_MODE_ID'] = mode.toString()
-            travel['TRAVEL_MODE_NAME'] = modeName.toString()
             travel['APPROX_EXPENDITURE'] = element.APPROX_EXPENDITURE
             travel['TRAVEL_START_DATE'] = element.TRAVEL_START_DATE
             travel['TRAVEL_END_DATE'] = element.TRAVEL_END_DATE
@@ -299,7 +321,7 @@ export class TravelService {
             travel['TRAVEL_NAME_CODE'] = data.CODE
             travel['CODE'] = element.CODE
             let travelPermission = await this.REQUESTTRAVELPERMISSIONRepository.update(element.CODE, travel)
-            if (element.Document.length != 0) {
+            if (element.Document && element.Document.length != 0) {
                 // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
                 await Promise.all((element.Document).map(async (element) => {
                     let trano = data.TRAN_NO
@@ -395,26 +417,26 @@ export class TravelService {
             .getMany()
         return data
     }
-// as actual travel attachment 
-   async getasactualtravelAttach() {
-    const data = await this.ASACTUALTRAVELESTIMATEATTACHRepository
-        .createQueryBuilder('A')
-        .leftJoin(
-            'ASACTUALTRAVELESTIMATE',
-            'E',
-            'A.TRAN_NO = E.TRAN_NO',
-        )
-        .select([
-            'A.TRAN_NO',
-            'A.ATTACH_PATH',
-        ])
-        .where('A.STATUS_CODE = :statusCode', {
-            statusCode: 0,
-        })
-        .getRawMany();
+    // as actual travel attachment 
+    async getasactualtravelAttach() {
+        const data = await this.ASACTUALTRAVELESTIMATEATTACHRepository
+            .createQueryBuilder('A')
+            .leftJoin(
+                'ASACTUALTRAVELESTIMATE',
+                'E',
+                'A.TRAN_NO = E.TRAN_NO',
+            )
+            .select([
+                'A.TRAN_NO',
+                'A.ATTACH_PATH',
+            ])
+            .where('A.STATUS_CODE = :statusCode', {
+                statusCode: 0,
+            })
+            .getRawMany();
 
-    return data;
-}
+        return data;
+    }
 
     // gettraveldata(TRAN_NO) {
     //     // let data = this.REQUESTTRAVELPERMISSIONRepository.find(
@@ -477,7 +499,10 @@ export class TravelService {
             .leftJoinAndSelect("travelNameTran.funAjency", "funAjency")
             .take(options.limit)
             .skip(options.page)
-            .where(object)
+            // NEW: also the requests the Superintendent (9) rejected: STATUS 2 + CHANNEL_APPROVAL_ALLOCATION 2 (HOD approved) come back to the Clerk
+            .where(new Brackets(q => q
+                .where('travel.STATUS_CODE = 0 AND travel.CHANNEL_APPROVAL_ALLOCATION = 0 AND travel.HOD_APPROVAL = 1')
+                .orWhere('travel.STATUS_CODE = 2 AND travel.CHANNEL_APPROVAL_ALLOCATION = 2 AND travel.HOD_APPROVAL = 1')))
             .andWhere("travel.DEPARTMENT_ALLOCATED_TABLE =:filter", { filter: options.filterData })
             .orderBy('travel.CODE', 'DESC')
             .getManyAndCount()
@@ -599,6 +624,8 @@ export class TravelService {
         object['STATUS_CODE'] = 0
         object['EMP_CODE'] = options.filterData
         object['CHANNEL_APPROVAL_ALLOCATION'] = 0
+        // NEW: a request rejected by HOD (HOD_APPROVAL=2) belongs to the 'Rejected Travel Permission' list, not here
+        object['HOD_APPROVAL'] = In([0, 1])
         const [data, recordsTotal] = await this.TRAVELPLANAMERepository.findAndCount({
             relations: ['travelName', 'travelNameTran', 'travelName.travelTran',
                 //  'travelName.travelMode', 
@@ -868,6 +895,11 @@ export class TravelService {
             // travel['STATUS_CODE'] = data.STATUS_CODE
 
             let updateTravel = await this.TRAVELPLANAMERepository.update({ CODE: data.CODE }, travel)
+            // NEW: a request returned by the Superintendent (STATUS 2) and forwarded again by the Clerk goes back to the channel as pending
+            // (and if the Clerk rejects it instead, it becomes a normal Clerk rejection: STATUS 0 + CHANNEL_APPROVAL_ALLOCATION 2)
+            if (Number(data.CHANNEL_APPROVAL_ALLOCATION) === 1 || Number(data.CHANNEL_APPROVAL_ALLOCATION) === 2) {
+                await this.TRAVELPLANAMERepository.update({ CODE: data.CODE, STATUS_CODE: 2 }, { STATUS_CODE: 0 })
+            }
             data.Document.forEach(element => {
                 for (const [key, value] of Object.entries(element)) {
                     let matches = value.toString().match(/^data:(.+);base64,(.+)$/);
@@ -977,11 +1009,18 @@ export class TravelService {
             let date = new Date()
             let data1 = await this.TRAVELPLANAMERepository.createQueryBuilder("tavel")
                 .update(TRAVELPLANAME)
+                // .set({
+                //     HOD_APPROVAL_DATE: date,
+                //     HOD_APPROVAL: data.HOD_APPROVAL,
+                //     HOD_COMMENT: data.HOD_COMMENT,
+                //     DEPARTMENT_ALLOCATED_TABLE: userdata.employeeid['EMP_CODE']
+                // })
                 .set({
                     HOD_APPROVAL_DATE: date,
                     HOD_APPROVAL: data.HOD_APPROVAL,
                     HOD_COMMENT: data.HOD_COMMENT,
-                    DEPARTMENT_ALLOCATED_TABLE: userdata.employeeid['EMP_CODE']
+                    DEPARTMENT_ALLOCATED_TABLE: userdata.employeeid['EMP_CODE'],
+                    CHANNEL_APPROVAL_ALLOCATION: 0
                 })
                 .where("CODE = :CODE", { CODE: data.CODE })
                 .execute();
@@ -1083,6 +1122,18 @@ export class TravelService {
             travel['HOD_APPROVAL'] = 0
             travel['IS_APPROVED_FINANCE'] = 0
             travel['USER_NAME'] = data.USER_NAME
+            // NEW (duplicate guard): the same actual travel (same project, request, route and amount) was saved twice when it was submitted again
+            // (project 7: two identical Rs 25,000 rows -> the UC/statement showed 50,000). An identical row is not inserted a second time.
+            const sameActual = await this.ASACTUALTRAVELESTIMATERepository.findOne({
+                where: {
+                    TRAN_NO: data.TRAN_NO,
+                    TRAVEL_PERMISSION_ID: data.TRAVEL_PERMISSION_ID,
+                    TRAVEL_FROM: element.TRAVEL_FROM,
+                    TRAVEL_TO: element.TRAVEL_TO,
+                    ACTUAL_EXPENDITURE: element.ACTUAL_EXPENDITURE,
+                } as any
+            });
+            if (sameActual) { return; }
             let travelEstimate = await this.ASACTUALTRAVELESTIMATERepository.insert(travel)
             // NEW: was .forEach(async ...) -> never awaited (response/counts were produced before the work finished)
             await Promise.all((element.Document).map(async (element) => {
@@ -1148,6 +1199,7 @@ export class TravelService {
                 : null;
             if (!existing) { newRows.push({ ...element, Document: element?.Document || [] }); continue; }
             if (Number(existing.IS_APPROVED_FINANCE) === 1) { continue; } // already approved by finance: never changed
+            assertYearOpen(recordYear(existing), await currentProjectYear(this.proposalRepository, tranNo)); // NEW: closed year is frozen
             await this.ASACTUALTRAVELESTIMATERepository.update({ CODE: existing.CODE }, {
                 TRAVEL_FROM: element.TRAVEL_FROM,
                 TRAVEL_TO: element.TRAVEL_TO,
@@ -1238,13 +1290,15 @@ export class TravelService {
                 const addData = await this.checkChannelRepository.insert(Channel);
 
             } else {
-                let data1 = await this.checkChannelRepository.createQueryBuilder("priority")
-                    .update(CHECKCHANNELPRIORITY)
-                    .set({
-                        APPROVED_LAST_PRIORITY: data.APPROVED_LAST_PRIORITY
-                    })
-                    .where("CODE = :CODE", { CODE: newaddData[0].CODE })
-                    .execute();
+                if (data.APPROVED_LAST_PRIORITY != null && data.APPROVED_LAST_PRIORITY !== '') {
+                    let data1 = await this.checkChannelRepository.createQueryBuilder("priority")
+                        .update(CHECKCHANNELPRIORITY)
+                        .set({
+                            APPROVED_LAST_PRIORITY: data.APPROVED_LAST_PRIORITY
+                        })
+                        .where("CODE = :CODE", { CODE: newaddData[0].CODE })
+                        .execute();
+                }
             }
 
             let proposalChannel = new TRNTRAVELPERMISSIONCHANNEL();
@@ -1277,6 +1331,11 @@ export class TravelService {
 
         } else {
 
+            // NEW: already fully approved -> refuse a further approval (consistent with the item purchase flow)
+            const curPlan = await this.TRAVELPLANAMERepository.findOne({ where: { CODE: data.CODE } });
+            if (curPlan && Number(curPlan.STATUS_CODE) === 1) {
+                throw new BadRequestException('This request is already fully approved.');
+            }
             let addData = await this.checkChannelRepository.findOne({
                 where: {
                     TRAN_NO: data.TRAN_NO,
@@ -1437,6 +1496,9 @@ export class TravelService {
                 }
 
             } else {
+                // NEW: after a higher authority rejected it and the previous officer approved again, the request is pending again (the item flow did
+                // this; the travel flow stayed 'rejected' (STATUS 2) although it was moving on)
+                await this.TRAVELPLANAMERepository.update({ CODE: data.CODE, STATUS_CODE: 2 }, { STATUS_CODE: 0 })
                 let proposalChannel = new TRNTRAVELPERMISSIONCHANNEL();
                 proposalChannel['TRAN_NO'] = data.TRAN_NO
                 proposalChannel['EMP_CODE'] = data.EMP_CODE
@@ -1660,13 +1722,14 @@ export class TravelService {
                     FINANCE_USER_COMMENT: data.FINANCE_USER_COMMENT,
                     ACTUAL_EXPENDITURE: element.Amount || element.ACTUAL_EXPENDITURE
                 })
-                .where("TRAVEL_PERMISSION_ID = :TRAVEL_PERMISSION_ID", { TRAVEL_PERMISSION_ID: data.CODE })
+                // NEW: Finance can only approve what the HOD has approved (same rule as the item purchase bills)
+                .where("TRAVEL_PERMISSION_ID = :TRAVEL_PERMISSION_ID AND HOD_APPROVAL = 1", { TRAVEL_PERMISSION_ID: data.CODE })
                 // .andWhere("CODE =:CODE",{CODE: element.CODE})
                 .execute();
             if (!data1.affected) { missing++; }
         }));
         // NEW: nothing matched -> used to answer 'approved' for a travel plan that has no actual expenses
-        if (missing === (data.value || []).length) { throw new BadRequestException('No actual travel expense was found for plan ' + data.CODE + ', so nothing was approved'); }
+        if (missing === (data.value || []).length) { throw new BadRequestException('The HOD has not approved the actual travel expense (or none was found) for plan ' + data.CODE + ', so nothing was approved'); }
 
         return;
     }

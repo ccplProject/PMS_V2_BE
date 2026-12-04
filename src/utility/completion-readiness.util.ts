@@ -41,7 +41,9 @@ export function evaluateCompletionReadiness(proposal: any) {
     .reduce((s: number, r: any) => s + numVal(r.ITEM_SANC_COST || r.ITEM_COST), 0);
   const year2SanctionBudget = sanctionRows
     .filter((r: any) => detectYearNum(r) >= 2)
-    .reduce((s: number, r: any) => s + numVal(r.ITEM_SANC_COST || r.ITEM_COST), 0);
+    // NEW: the year-1 carry-forward is already added into the year-2 row's ITEM_SANC_COST when year 1 is closed; it is not "year 2 sanctioned"
+    // money (the screen adds the year-1 balance again -> carry was counted twice: 25,000 + 10,000 shown as sanctioned, 45,000 available).
+    .reduce((s: number, r: any) => s + Math.max(0, numVal(r.ITEM_SANC_COST || r.ITEM_COST) - numVal(r.CARRY_FORWARD)), 0);
 
   const sumYearAmt = sancAmtRows.reduce((s: number, r: any) => s + numVal(r.SANCTION_YEAR_AMOUNT), 0);
   const maxTotalAmt = sancAmtRows.reduce((m: number, r: any) => Math.max(m, numVal(r.TOTAL_SANCTION_AMT)), 0);
@@ -85,7 +87,8 @@ export function evaluateCompletionReadiness(proposal: any) {
       : payments.length >= expectedYears);
 
   const pendingItemRequests = (proposal?.itemTran || []).filter((r: any) => Number(r.STATUS_CODE) === 0).length;
-  const pendingTravelPlans = (proposal?.travelNameTran || []).filter((r: any) => Number(r.STATUS_CODE) === 0).length;
+  // NEW: a travel request rejected by the HOD (STATUS 0, HOD_APPROVAL 2) is not pending work
+  const pendingTravelPlans = (proposal?.travelNameTran || []).filter((r: any) => Number(r.STATUS_CODE) === 0 && Number(r.HOD_APPROVAL) !== 2).length;
   const pendingItemBills = itemBills.filter(
     (b: any) => Number(b.IS_APPROVED_FINANCE) !== 1 && Number(b.IS_APPROVED_FINANCE) !== 2,
   ).length;

@@ -1,4 +1,5 @@
 import { uniqueFileId } from '../../common/unique-file-id';
+import { resolveDefaultBudgetHead } from '../../common/scheme-budget-head';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { TRNPMSPROPOSAL } from 'src/entity/TRNPMSPROPOSAL.entity';
@@ -22,7 +23,8 @@ import { MSTFUNDINGAGENCY } from 'src/entity/MSTFUNDINGAGENCY.entity';
 import { MSTCOMMDEPARTMENT } from 'src/entity/MSTCOMMDEPARTMENT.entity';
 import { TRNPMSPROPOSALPSANCTIONBUDGET } from 'src/entity/TRNPMSPROPOSALPSANCTIONBUDGET.entity';
 import { SANCTIONAMOUNT } from 'src/entity/SANCTIONAMOUNT.entity';
-import { evaluateCompletionReadiness } from 'src/utility/completion-readiness.util';
+import { evaluateCompletionReadiness } from 'src/utility/completion-readiness.util';
+import { loadRelationsOneByOne } from 'src/utility/relation-loader';
 var path = require('path');
 const ejs = require('ejs');
 @Injectable()
@@ -358,7 +360,10 @@ export class ProposalService {
     if (tranNo === null) {
       return null;
     }
-    let newdata = await this.proposalRepository.findOne({ where: { TRAN_NO: tranNo }, relations: ['tranType', 'department', 'scheme', 'funAjency', 'budgethead', 'proposalAttachment', 'proposalAttachment.document', 'proposedBudget', 'fundingAgency', 'fundingAgencyAttach', 'fundingAgencyAttach.fundingAgencyAttachDoc', 'itemTran', 'itemTran.ItemPermission', 'fellowTran', 'fellowTran.fellowI', 'SanctionBudgetTran', 'SanctionBudgetTran.SanctionBudgetItem', 'SanctionBudgetTran.SanctionBudgetItemSubHead', 'travelNameTran', 'travelNameTran.travelName', 'estTravelTranNo', 'estTravelAttach', 'tableattach', 'tableattach.tableAttachDoc', 'sancamount', 'paymentTran', 'yearReportTran', 'yearReportAttachTran', 'finalReportTran', 'finalReportAttachTran'] });
+    // NEW: the ~30 relations were joined in ONE query; the rows multiply and a busy project made the server run out of memory
+    // (JavaScript heap out of memory). The same data is read relation by relation (same object shape).
+    let newdata = await this.proposalRepository.findOne({ where: { TRAN_NO: tranNo }, relations: ['tranType', 'department', 'scheme', 'funAjency'] })
+    if (newdata) { await loadRelationsOneByOne(this.proposalRepository, [newdata], ['budgethead', 'proposalAttachment', 'proposalAttachment.document', 'proposedBudget', 'fundingAgency', 'fundingAgencyAttach', 'fundingAgencyAttach.fundingAgencyAttachDoc', 'itemTran', 'itemTran.ItemPermission', 'fellowTran', 'fellowTran.fellowI', 'SanctionBudgetTran', 'SanctionBudgetTran.SanctionBudgetItem', 'SanctionBudgetTran.SanctionBudgetItemSubHead', 'travelNameTran', 'travelNameTran.travelName', 'estTravelTranNo', 'estTravelAttach', 'tableattach', 'tableattach.tableAttachDoc', 'sancamount', 'paymentTran', 'yearReportTran', 'yearReportAttachTran', 'finalReportTran', 'finalReportAttachTran']) };
 
     // console.log(newdata)
     return newdata
@@ -1830,7 +1835,8 @@ export class ProposalService {
           sBudget['ITEM_COST'] = p.ITEM_COST;
           sBudget['ITEM_SANC_COST'] = p.ITEM_COST;
           sBudget['ITEM_SANC_COST_TOTAL'] = String(costNum);
-          sBudget['BUDGET_HEAD'] = /non[\s-]*rec/i.test(String(p.ITEM_TYPE || '')) ? 'B.2.P.106' : 'A.2.P.51';
+          // default from the admin scheme configuration (falls back to A.2.P.51 / B.2.P.106)
+          sBudget['BUDGET_HEAD'] = await resolveDefaultBudgetHead(this.proposalRepository.manager, propData?.SCHEME_CODE, p.ITEM_TYPE);
           sBudget['PROPOSEDBUD'] = p.CODE;
           sBudget['HOD_APPROVAL'] = 1;
           sBudget['DEPARTMENT_APPROVAL'] = 1;
@@ -2195,6 +2201,12 @@ export class ProposalService {
         .catch(() => [] as any[]),
     ]);
 
+    // channel approval history of Travel / Item Purchase permissions (for the step-wise status on the progress page)
+    const [itemChannelRows, travelChannelRows] = await Promise.all([
+      mgr.query('select "TRAN_NO","ITEM_PURCHASE_PERMISSION_ID","Priority","EMP_ROLE_NAME","EMP_NAME","STATUS_CODE","CHANN_COMMENT","DATE","CODE" from trnitempurchasepermissionchannel where "TRAN_NO" = ANY($1)', [tranNos]).catch(() => [] as any[]),
+      mgr.query('select "TRAN_NO","TRAVEL_PERMISSION_ID","Priority","EMP_ROLE_NAME","EMP_NAME","STATUS_CODE","CHANN_COMMENT","DATE","CODE" from trntravelpermissionchannel where "TRAN_NO" = ANY($1)', [tranNos]).catch(() => [] as any[]),
+    ]);
+
     const secondMap = new Map<number, any>();
     (secondFundRows || []).forEach((r: any) => secondMap.set(Number(r.TRAN_NO), r));
     const ucMap = new Set<number>((ucLetterRows || []).map((r: any) => Number(r.tran_no)));
@@ -2204,6 +2216,8 @@ export class ProposalService {
       const tNo = Number(p.TRAN_NO);
       p['readiness'] = evaluateCompletionReadiness(p);
       p['secondYearFunding'] = secondMap.get(tNo) || null;
+      p['itemChannelTran'] = (itemChannelRows || []).filter((r: any) => Number(r.TRAN_NO) === tNo);
+      p['travelChannelTran'] = (travelChannelRows || []).filter((r: any) => Number(r.TRAN_NO) === tNo);
 
       let firstUcPdf: string | null = null;
       let firstExpPdf: string | null = null;
@@ -2212,7 +2226,11 @@ export class ProposalService {
       try {
         const dir = `upload/${tNo}`;
         if (fs.existsSync(dir)) {
-          const files = (await fs.promises.readdir(dir)).sort();
+          // NEW: file names start with dd-mm-yyyy, so a name sort put an OLD UC (23-11-2026) after a new one (02-12-2026) and the old
+          // PDF was shown. Oldest -> newest by modified time, so the latest generated UC / statement wins (as intended).
+          const names = await fs.promises.readdir(dir);
+          const withTime = await Promise.all(names.map(async n => ({ n, t: (await fs.promises.stat(`${dir}/${n}`).catch(() => null))?.mtimeMs || 0 })));
+          const files = withTime.sort((x, y) => x.t - y.t || (x.n < y.n ? -1 : 1)).map(x => x.n);
           for (const f of files) {
             if (f.endsWith('_first_generatedfile.pdf')) firstUcPdf = `${dir}/${f}`;
             else if (f.endsWith('_first_generatedStatementExpenfile.pdf')) firstExpPdf = `${dir}/${f}`;
@@ -2256,35 +2274,21 @@ export class ProposalService {
       where['DEPARTMENT_ALLOCATED_TABLE'] = empCode;
     }
 
-    const data = await this.proposalRepository.find({
-      relations: [
-        'tranType',
-        'department',
-        'scheme',
-        'funAjency',
-        'proposalAttachment',
-        'proposedBudget',
-        'channel',
-        'budgethead',
-        'budgetTran',
-        'paymentTran',
-        'fundingAgency',
-        'sancamount',
-        'SanctionBudgetTran',
-        'travelNameTran',
-        'itemTran',
-        'estTravelTranNo',
-        'ItemPurTranNo',
-        'sixMonthTran',
-        'midTermTran',
-        'yearReportTran',
-        'yearReportAttachTran',
-        'finalReportTran',
-        'finalReportAttachTran'
-      ],
+    // NEW: the old single find() joined ~20 one-to-many relations at once. The rows multiply (channel x travel x item x bills x ...), so a PI with
+    // a few busy projects made the server run out of memory (JavaScript heap out of memory) and crash. The same data is now read one relation at a time.
+    const data: any[] = await this.proposalRepository.find({
+      relations: ['tranType', 'department', 'scheme', 'funAjency'],
       where,
       order: { TRAN_NO: 'DESC' }
     });
+    if (data.length) {
+      const ids = data.map((p: any) => p.TRAN_NO);
+      for (const rel of ['proposalAttachment', 'proposedBudget', 'channel', 'budgethead', 'budgetTran', 'paymentTran', 'fundingAgency', 'sancamount', 'SanctionBudgetTran', 'travelNameTran', 'itemTran', 'estTravelTranNo', 'ItemPurTranNo', 'sixMonthTran', 'midTermTran', 'yearReportTran', 'yearReportAttachTran', 'finalReportTran', 'finalReportAttachTran']) {
+        const rows: any[] = await this.proposalRepository.find({ where: { TRAN_NO: In(ids) } as any, relations: [rel] });
+        const byTran = new Map<number, any>(rows.map((r: any) => [Number(r.TRAN_NO), r[rel]]));
+        data.forEach((p: any) => { p[rel] = byTran.has(Number(p.TRAN_NO)) ? byTran.get(Number(p.TRAN_NO)) : []; });
+      }
+    }
     await this.attachLastApprovedPriority(data);
     await this.attachLifecycleExtras(data);
     return { data, recordsTotal: data.length };

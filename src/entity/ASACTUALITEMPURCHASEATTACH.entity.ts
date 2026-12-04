@@ -11,11 +11,10 @@ export class ASACTUALITEMPURCHASEATTACH {
     @Column()
     TRAN_NO: number
 
-    @ManyToOne(() => ASACTUALITEMPURCHASE, (itemPurAttach) => itemPurAttach.itemPurAttach, {
-        cascade: true
-    })
-    @JoinColumn({ name: "TRAN_NO" })
-    itemPurAttach: ASACTUALITEMPURCHASE[];
+    // OLD: @ManyToOne(() => ASACTUALITEMPURCHASE, ...) @JoinColumn({ name: "TRAN_NO" }) itemPurAttach
+    // NEW: removed. That relation made TRAN_NO a foreign key to asactualitempurchase.CODE, but TRAN_NO stores the PROJECT number
+    // (proposal TRAN_NO). Saving an actual-purchase bill with a document therefore failed (FK violation) for every project whose number
+    // was not also the CODE of some actual purchase row. TRAN_NO stays a plain column (same values, same readers).
 
 
     @Column({ nullable: true })

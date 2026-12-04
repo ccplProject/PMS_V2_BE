@@ -2,7 +2,7 @@
 
 	<p style="text-align:center"><strong><span style="font-size:22px">SHIVAJI UNIVERSITY, KOLHAPUR</span></strong></p>
 
-	<p style="text-align:center"><strong><span style="font-size:22px">RESEARCH INITIATION SCHEME</span></strong></p>
+	<p style="text-align:center"><strong><span style="font-size:22px"><%= object.schemeName || 'RESEARCH INITIATION SCHEME' %></span></strong></p>
 
 	<p style="text-align:center"><span style="font-size:18px"><strong>Statement of expenditure in respect of Research
 				Project</strong></span></p>
@@ -39,7 +39,7 @@
 				<tr>
 					<th scope="row">Item</th>
 					<th colspan="3" rowspan="1" scope="col">
-						<p>First Year</p>
+						<p><%= object.yearName || 'First Year' %></p>
 
 						<p><span style="font-size:18px">
 								<%=object.year%>

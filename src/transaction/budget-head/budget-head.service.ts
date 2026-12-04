@@ -18,6 +18,8 @@ import { TRNPMSPROPOSALFUNDINGAGENCIES } from 'src/entity/TRNPMSPROPOSALFUNDINGA
 import { TRNPMSPROPOSALFUNDINGAGENCIESSECOND } from 'src/entity/TRNPMSPROPOSALFUNDINGAGENCIESSECOND.entity'
 import { MailService } from 'src/mail/mail.service';
 import { MSTEMPROLEDEFINE } from 'src/entity/MSTEMPROLEDEFINE.entity';
+import { SCHEMEBUDGETHEAD } from 'src/entity/SCHEMEBUDGETHEAD.entity';
+import { normalizeItemType as normType, resolveDefaultBudgetHead } from 'src/common/scheme-budget-head';
 
 var path = require('path');
 const ejs = require('ejs');
@@ -36,13 +38,57 @@ export class BudgetHeadService {
     @InjectRepository(TRNPMSPROPOSALFUNDINGAGENCIESSECOND) private readonly fundingAgencySecondRepository: Repository<TRNPMSPROPOSALFUNDINGAGENCIESSECOND>,
 
     @InjectRepository(MSTEMPROLEDEFINE) private readonly MSTEMPROLEDEFINERepository: Repository<MSTEMPROLEDEFINE>,
+    @InjectRepository(SCHEMEBUDGETHEAD) private readonly schemeBudgetHeadRepository: Repository<SCHEMEBUDGETHEAD>,
 
   ) { }
+
+  // ---- Admin configuration: scheme -> default budget head (Recurring / Non Recurring) ----
+  async getSchemeBudgetHeads() {
+    return await this.schemeBudgetHeadRepository.find({ order: { SCHEME_CODE: 'ASC', ITEM_TYPE: 'ASC' } });
+  }
+
+  async saveSchemeBudgetHead(data: any) {
+    const scheme = Number(data?.SCHEME_CODE);
+    const head = String(data?.BUDGET_HEAD || '').trim();
+    if (!Number.isFinite(scheme) || scheme <= 0) throw new BadRequestException('Scheme is required');
+    if (!head) throw new BadRequestException('Budget head is required');
+    const type = normType(data?.ITEM_TYPE);
+    const gl = data?.GL_ACNO !== undefined && data?.GL_ACNO !== null && String(data.GL_ACNO).trim() !== '' ? String(data.GL_ACNO).trim() : null;
+    const existing = await this.schemeBudgetHeadRepository.findOne({ where: { SCHEME_CODE: scheme, ITEM_TYPE: type } });
+    if (existing) {
+      await this.schemeBudgetHeadRepository.update(existing.CODE, { BUDGET_HEAD: head, GL_ACNO: gl, USER_NAME: data?.USER_NAME } as any);
+    } else {
+      await this.schemeBudgetHeadRepository.insert({ SCHEME_CODE: scheme, ITEM_TYPE: type, BUDGET_HEAD: head, GL_ACNO: gl, USER_NAME: data?.USER_NAME } as any);
+    }
+    return true;
+  }
+
+  async deleteSchemeBudgetHead(code: any) {
+    const id = Number(code);
+    if (!Number.isFinite(id)) throw new BadRequestException('Invalid code');
+    await this.schemeBudgetHeadRepository.delete(id);
+    return true;
+  }
+
+  /** Default budget head for a scheme (both item types) – used by the cashbook screen. */
+  async getSchemeBudgetHeadDefaults(schemeCode: any) {
+    const m = this.schemeBudgetHeadRepository.manager;
+    const [recurring, nonRecurring] = await Promise.all([
+      resolveDefaultBudgetHead(m, schemeCode, 'Recurring'),
+      resolveDefaultBudgetHead(m, schemeCode, 'Non Recurring'),
+    ]);
+    const rows = await this.schemeBudgetHeadRepository.find({ where: { SCHEME_CODE: Number(schemeCode) || 0 } });
+    return {
+      'Recurring': { BUDGET_HEAD: recurring, GL_ACNO: rows.find(r => r.ITEM_TYPE === 'Recurring')?.GL_ACNO || null },
+      'Non Recurring': { BUDGET_HEAD: nonRecurring, GL_ACNO: rows.find(r => r.ITEM_TYPE === 'Non Recurring')?.GL_ACNO || null },
+    };
+  }
 
   async insertBudget(data) {
     const normalizeType = (t: any) => (/non[\s-]*rec/i.test(String(t || '')) ? 'Non Recurring' : 'Recurring');
     const incomingList: any[] = Array.isArray(data['budgetHeadName']) ? data['budgetHeadName'] : [];
     const existingRows = await this.bugetheadRepository.find({ where: { TRAN_NO: data.TRAN_NO } });
+    const proposalForScheme = await this.proposalRepository.findOne({ where: { TRAN_NO: data.TRAN_NO } });
 
     await Promise.all(
       incomingList.map(async (element) => {
@@ -54,7 +100,8 @@ export class BudgetHeadService {
         });
 
         const rawHead = String(element?.Amount || '').trim();
-        const budgetHeadVal = rawHead || (itemType === 'Non Recurring' ? 'B.2.P.106' : 'A.2.P.51');
+        // default comes from the admin scheme configuration (falls back to A.2.P.51 / B.2.P.106)
+        const budgetHeadVal = rawHead || await resolveDefaultBudgetHead(this.proposalRepository.manager, proposalForScheme?.SCHEME_CODE, itemType);
         const rawReceipt = String(element?.receipt || '').trim();
         const receiptHeadVal = rawReceipt || budgetHeadVal;
 

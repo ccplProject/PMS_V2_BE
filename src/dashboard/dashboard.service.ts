@@ -81,7 +81,7 @@ export class DashboardService {
         approve = await this.TRNPMSPROPOSALRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 1 } })
 
         let pendingTravel = 0
-        pendingTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 0 } })
+        pendingTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 0, HOD_APPROVAL: In([0, 1]) } })
 
         let rejectHodTravel = 0
         rejectHodTravel = await this.TRAVELPLANAMERepository.count({ where: { EMP_CODE: empCode, HOD_APPROVAL: 2 } })
@@ -99,8 +99,12 @@ export class DashboardService {
         approveequipment = await this.REQUESTITEMPURCHASEPERMISSIONRepository.count({ where: { EMP_CODE: empCode, STATUS_CODE: 1 } })
 
 
+        // NEW (additive): PI's sanctioned projects where Finance has recorded a deposit -> PI can now raise Travel / Item requests
+        const piSanctioned = await this.TRNPMSPROPOSALRepository.find({ where: { EMP_CODE: empCode, STATUS_CODE: 1 }, relations: ['paymentTran'], select: ['TRAN_NO'] });
+        const fundReceived = piSanctioned.filter(x => (x['paymentTran'] || []).some((r: any) => Number(String(r.DEPOSIT_AMOUNT ?? 0).replace(/,/g, '')) > 0)).length;
+
         return {
-            total, pending, rejHod, rejected, approve, pendingTravel, rejectHodTravel, approveTravel, pendingequipment, rejectHodequipment, approveequipment
+            total, pending, rejHod, rejected, approve, pendingTravel, rejectHodTravel, approveTravel, pendingequipment, rejectHodequipment, approveequipment, fundReceived
         }
     }
 
@@ -216,7 +220,10 @@ export class DashboardService {
         pendingTravel = await this.TRAVELPLANAMERepository.count({
             where: [
                 { DEPARTMENT_ALLOCATED_TABLE: String(data.value) as any, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 },
-                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 }
+                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, CHANNEL_APPROVAL_ALLOCATION: 0, STATUS_CODE: 0 },
+                // NEW: returned by Superintendent, waiting for the Clerk
+                { DEPARTMENT_ALLOCATED_TABLE: String(data.value) as any, CHANNEL_APPROVAL_ALLOCATION: 2, STATUS_CODE: 2, HOD_APPROVAL: 1 },
+                { DEPARTMENT_ALLOCATED_TABLE: tblVal as any, CHANNEL_APPROVAL_ALLOCATION: 2, STATUS_CODE: 2, HOD_APPROVAL: 1 }
             ]
         });
 
@@ -408,6 +415,23 @@ export class DashboardService {
                 atVC++;
             }
         });
+        // NEW (additive): proposals rejected by a higher channel officer go back to the previous officer
+        // (AR rejects -> Superintendent, DR -> AR, ...). returnedTo[p] = count waiting for the officer with Priority p.
+        const returnedTo: Record<number, number> = {};
+        const chRejected = await this.TRNPMSPROPOSALRepository.find({ where: { STATUS_CODE: 2 }, relations: ['channel'] });
+        chRejected.forEach(p => {
+            const ch = [...(p.channel || [])].sort((a: any, b: any) => Number(a.CODE || 0) - Number(b.CODE || 0));
+            const lastCh = ch[ch.length - 1];
+            const lp = Number(lastCh?.Priority || 0);
+            if (lastCh && Number(lastCh.STATUS_CODE) === 2 && lp > 9) {
+                returnedTo[lp - 1] = (returnedTo[lp - 1] || 0) + 1;
+            }
+        });
+        // NEW (additive): same filter as the cashbook "Funding Sanctioned Projects" list (statusZerocash):
+        // sanction approved, agency approved, budget head / bank not yet entered
+        const cashbookRows = await this.TRNPMSPROPOSALRepository.find({ where: { STATUS_CODE: 1, FUNDING_AGENCY_STATUS: 1 }, relations: ['budgetTran'], select: ['TRAN_NO'] });
+        const cashbookPending = cashbookRows.filter(x => !x['budgetTran'] || x['budgetTran'].length == 0).length;
+        const returnedToSup = returnedTo[9] || 0, returnedToAR = returnedTo[10] || 0, returnedToDR = returnedTo[11] || 0, returnedToPVC = returnedTo[12] || 0;
         // "Forwared To Funding Agency" page (/proposal/fundingStatusZero): approved, agency status 0 and NOT yet in the forwarding table
         const agencyPending = await this.TRNPMSPROPOSALRepository.find({ where: { STATUS_CODE: 1, FUNDING_AGENCY_STATUS: 0 }, select: ['TRAN_NO'] })
         const forwarded = agencyPending.length ? await this.TRNPMSPROPOSALFUNDINGAGENCIESRepository.find({ where: { TRAN_NO: In(agencyPending.map(x => x.TRAN_NO)) }, select: ['TRAN_NO'] }) : []
@@ -424,7 +448,8 @@ export class DashboardService {
         return {
             total, pendingChannel, approveChannel, pendingfundingAgency, approvefundingAgency, tottravelPermission, pendingtravelPermission, approveTravelPermission, pendingBudgetHead, totEquiPermission, penEquiPermission, approveEquPermission,
             pendingAtHod, rejectedByHod, rejectedByChannel, pendingAtChannelStage, agencyToForward, agencyAwaiting, travelAtChannel, equipAtChannel, budgetHeadToCreate,
-            atSuperintendent, atAR, atDR, atPVC, atVC
+            atSuperintendent, atAR, atDR, atPVC, atVC,
+            cashbookPending, returnedToSup, returnedToAR, returnedToDR, returnedToPVC
         }
     }
 
